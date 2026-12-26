@@ -1,0 +1,54 @@
+[server]
+address = "localhost"
+maxUploadSize = 2048
+enableStaticServing = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "viewer"
+
+# Both themes appear in the three-dot menu. The app follows the computer's setting until one is chosen.
+[theme]
+primaryColor = "#F2B400"
+showWidgetBorder = true
+baseRadius = "0.6rem"
+metricValueFontSize = "2.2rem"
+metricValueFontWeight = 650
+
+[theme.light]
+backgroundColor = "#FAF8F4"
+secondaryBackgroundColor = "#F3EFE6"
+textColor = "#2A251D"
+linkColor = "#7A5200"
+borderColor = "#D8D0BF"
+yellowBackgroundColor = "#FFF3CC"
+yellowTextColor = "#4A3700"
+# The one place for the green of success messages and "Done" badges.
+greenBackgroundColor = "#F1FBF6"
+greenTextColor = "#0C5A44"
+# The one place for the red of error messages and "Excluded" tags.
+redBackgroundColor = "#FFF1F2"
+redTextColor = "#9E303B"
+blueBackgroundColor = "#F3EFE6"
+blueTextColor = "#2A251D"
+chartCategoricalColors = ["#A86F00", "#8C857A"]
+dataframeHeaderBackgroundColor = "#F3EFE6"
+
+[theme.dark]
+backgroundColor = "#1A1712"
+secondaryBackgroundColor = "#2B261D"
+textColor = "#F1EBDD"
+linkColor = "#F2C94C"
+borderColor = "#4A4233"
+yellowBackgroundColor = "#3D320F"
+yellowTextColor = "#FFE7A3"
+greenBackgroundColor = "#0E2F24"
+greenTextColor = "#7ED5B0"
+redBackgroundColor = "#412023"
+redTextColor = "#F2919A"
+blueBackgroundColor = "#332D23"
+blueTextColor = "#F1EBDD"
+chartCategoricalColors = ["#D99A1C", "#9B9384"]
+dataframeHeaderBackgroundColor = "#332D23"

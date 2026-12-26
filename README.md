@@ -1,0 +1,261 @@
+# Pollen LaunchLab
+
+**Wiffle Ball Launch Analyzer**
+
+A local Streamlit app that measures the **launch angle** and **exit speed** of bright yellow 2.8-inch wiffle balls
+from video. It finds every shot in a clip, fits its flight, and reports how consistent the shots are.
+Videos are processed on your computer and are not uploaded anywhere.
+
+## Start the app
+
+Keep all the files together in one folder. It can be anywhere on your computer.
+
+### Mac (macOS 15 or later)
+
+1. Install Python 3.12 to 3.15 if you do not have it: open https://www.python.org/downloads/macos/, download the
+   *macOS 64-bit universal2 installer* for Python 3.15, open it and follow the steps.
+2. Double-click **Start Pollen LaunchLab.command**.
+3. The first start installs what the app needs. This takes a few minutes and needs the internet. Later starts are quick.
+4. The app opens in your browser. Keep the Terminal window open while you use it, and close it to stop the app.
+
+**If your Mac shows a security warning** ("Apple could not verify..."):
+
+1. Close the warning with *Done*. Do not choose *Move to Trash*.
+2. Open *System Settings > Privacy & Security* and scroll down to *Security*.
+3. Next to the message about "Start Pollen LaunchLab.command", choose **Open Anyway**, and confirm.
+
+If it says you do not have permission to open the file, open Terminal, type `chmod +x ` with a space after it, drag the start file
+into the window, and press Return. If your Mac asks whether Terminal may use the folder, choose *Allow*.
+
+### Windows (64-bit Windows 10 or 11)
+
+1. Install Python 3.12 to 3.15 if you do not have it: open https://www.python.org/downloads/windows/, download the
+   *Windows installer (64-bit)* for Python 3.15, open it, tick **Add python.exe to PATH**, and choose *Install Now*.
+2. If you got the app as a ZIP file, right-click it and choose **Extract All** first.
+3. Double-click **Start Pollen LaunchLab.bat**. The first start installs what the app needs, as on a Mac.
+4. Keep the black window open while you use the app, and close it to stop the app.
+
+**If Windows shows a security warning** ("Windows protected your PC"): choose **More info**, then **Run anyway**. If the firewall asks
+about Python, you can choose *Cancel*, because the app is only used from your own computer.
+
+Only skip these warnings for a copy that came from someone you trust.
+
+If something goes wrong, the window stays open and says why. Starting the app twice is fine: the second time only opens the page.
+
+### Or start it from a terminal
+
+```
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/streamlit run app.py
+```
+
+The first two lines are only needed once. On Windows, use `.venv\Scripts\` instead of `.venv/bin/`.
+FFmpeg is included through the `imageio-ffmpeg` package, so there is nothing else to install.
+
+## Film it well
+
+- Put the phone **side-on** to the flight, still and level, and as far back as practical. If you can only film from an
+  angle, use *Angled View* (below).
+- Use 120 or 240 fps and bright light. A fast shutter matters: at slow shutter speeds the ball smears into a faint streak
+  that the color mask cannot find.
+- Place a ruler or tape measure (or the rectangle, for *Angled View*) **in the ball's flight plane**. This is the largest
+  source of error in practice.
+- Keep the release point in the frame, and other bright yellow objects out of it.
+- Transfer the **original** clip, by cable or by AirDrop with *All Photos Data* on. Edited or shared slow-motion copies often
+  lose frames or contain speed ramps.
+
+## Use it
+
+1. **Video.** Upload a .mov, .mp4, .m4v, .avi or .mkv file (up to 2 GB). For larger files, *Open From This Computer* reads the
+   video where it is, without copying it. Then confirm the *true capture frame rate*, which is the rate the phone
+   recorded at, not the rate the file plays at.
+2. **Calibration.** Choose a method:
+   - **Side View.** *Set Distance*: click two points and enter the real distance in inches. *Set Vertical* (optional): click the
+     top and bottom of something plumb to correct a tilted camera.
+   - **Angled View.** Stand an upright rectangle, such as a board or door frame, in the ball's flight plane. Click its
+     corners in the order shown, then enter its width and height. This replaces both Side View tools.
+
+   Drag any point to adjust it. *Undo* and *Redo* step through your changes.
+
+   The **Ball Size** bar at the top of the page then compares the ball in the video with a real 2.80-inch ball. It stays
+   visible while you scroll. Click it for the full details, which are also shown beside the masks in step 3. After you change a
+   setting, it shows the old and new size for a few seconds. If there is no size yet, it says what to do next.
+3. **Ball Color.** Click the ball, then adjust the sliders until the right-hand mask shows one solid blob per ball.
+   *Draw Region* limits the search to a box.
+4. **Find Shots.** Optionally enter how many balls you launched, and draw a **launch zone** around the launcher so that only shots
+   starting inside it count. Then press *Track All Shots*.
+5. **Results.** Averages, standard deviations, charts, a table with CSV export, and trajectories.
+6. **Review and Correct.** Pick a shot from the list, where tags mark the ones to look at. Click a tracked point to delete or restore it, move the release frame, exclude shots, split
+   a joined shot, or make an overlay video.
+
+Drag a box to move it, its edges or corners to resize it, or outside it to draw a new one. Press Esc to cancel a drag.
+
+Less common options are under *Advanced Settings* in each step, and every setting has a **?** with an explanation.
+The three-dot menu switches between light and dark colors.
+
+### Save, open and print
+
+These buttons are in the sidebar, under **Save & Open**, in both modes. A button that cannot be used yet says why below it.
+
+| Button | What it does |
+|---|---|
+| **Save Project** | Saves all your work in both modes to one `.launchlab` file: settings, calibration, launch zone, tracked points, shots, your corrections and the results. Videos are not included, only their names and details |
+| **Open Project** | Shows the saved results right away. The app asks for a video only when it needs one, such as to show pictures, track again or make an overlay, and warns you if you pick a different video |
+| **Save Report (PDF)** | Downloads a letter-size report to print or share: averages, charts, every shot, calibration, ball size check and the latest drop test. The same button is beside the results |
+| **Save Settings**, **Load Settings** | Only the calibration, color, boxes and frame rate, to reuse with another video. Files saved by earlier versions still load |
+
+Save the project before you close the app, because unsaved work is not kept.
+
+*Print* in the three-dot menu prints the page itself, without the controls. It prints the results tab that is open. For
+sharing results, the PDF report is the better choice.
+
+### Two modes, two videos
+
+*Launch Analyzer* and *Drop Test* each keep their own video, tracking and results, so you can switch between them freely. They
+share the frame rate, calibration and ball color. If the two videos were filmed differently, turn on **Use Separate Settings for
+This Video** in step 1. The search region is always separate, because a drop and a launch cross different parts of the picture.
+
+### Confidence: how accurate is each shot?
+
+Every speed and angle comes with its likely error, such as **24.8 ± 0.9 ft/s**. About 9 times in 10, the true value is inside the ±.
+The app works the error out from the number of points, the time they cover, their scatter and the blur. It also gets larger if the
+ball's size shows that the scale is off.
+
+| Level | Speed within | Angle within | What you see | In the averages |
+|---|---|---|---|---|
+| **Good** | 5% | 2° | No tag | Yes |
+| **Fair** | 10% | 4° | A small note in step 6 | Yes |
+| **Low Confidence** | Worse than that | Worse than that | Yellow tag, and the reasons to the right of the shot's picture in step 6 | Yes, unless you turn off *Include Low Confidence Shots* |
+| **Needs Review** | – | – | Yellow tag. There is too little for a speed or angle, or a shot you added back hardly moved or has a ± above half of its speed | No |
+
+- **Confidence never rejects a shot.** It only says how accurate the measurement is.
+- **You can change the limits** under *Advanced Settings* in step 5.
+- **Same problem on most shots?** If more than half of the shots share one, a single message at the top of step 5 gives the likely cause.
+- **Some problems cannot be put in the ±**, so they always give Low Confidence: fits that disagree by more than 15%, sudden speed changes,
+  repeated frames, or a ball far outside the calibration rectangle.
+- **The ± cannot see every mistake.** It assumes that the calibration and frame rate are right. The ball's size reliably
+  shows scale errors above 15%, but can miss smaller ones. So measure the distance where the balls fly, and do a Drop Test.
+
+A shot is never rejected only because it has few points. Something seen in just one frame cannot be told apart from a speck, so
+it is not listed.
+
+Two more tags show what you changed: **Added Back** (green) and **Excluded** (red). *Low Confidence* and *Needs Review* are yellow.
+A shot can have several tags, and most shots have none. The same tags are in the shot list, the *Shot Table* tab and the *Rejected*
+tab, and the line above the shot list counts them.
+
+### Rejected tracks
+
+The *Rejected* tab shows every track that was not counted, drawn over the video and listed in a table with the reason.
+
+- **Point** at a path to see its ID, time, reason, distance, speed and number of points. If several paths run through the same spot, the
+  message names the others too.
+- **Click** paths or table rows to select them, as many as you like. Then press *Add Back Selected*. *Undo* takes it back.
+- **Filter** by reason or time, or turn on *Show Selected Only*. Drag over the picture to zoom in, and double-click it to zoom out.
+- **Tracks you add back are measured like any other shot**, with a ± and a release frame you can change in step 6. If the ball waited in the
+  launcher first, only the flight is used. With 2 or 3 points, the app assumes normal gravity and marks the shot Low Confidence.
+  Only a track with fewer than 2 clear points has no result.
+- Tracks you added back turn green and stay in the list, so every track keeps its ID. Select one and press *Reject Again* to remove it.
+
+### Checks the app makes for you
+
+- **Joined shots.** If a ball leaves the frame and comes back, or is hidden for a moment, the pieces become one shot when the later
+  piece is where gravity and drag say it should be. Joined shots are marked "Check", and you can split them. A ball that
+  bounces while out of sight is not joined, because its motion no longer matches.
+- **Shot count.** You get a warning if the count differs from the number of balls you entered.
+- **Moved camera.** The background is compared with the picture you calibrated on. A very plain background cannot be
+  checked, and the app says so.
+- **Scale.** The ball size check shows the middle value of several clear frames, and warns you, with likely causes, if the ball is more
+  than 10% off. Blurred balls are measured across their narrow side. In Angled View, the scale at the ball's position is used.
+- **Different videos.** You get a warning if the two modes' videos differ in frame rate or resolution.
+
+### Drop Test
+
+Choose *Drop Test* in the sidebar and film a ball released from rest, ideally falling 4 feet or more. The app checks that its early
+acceleration is within 5% of 32.2 ft/s². If not, it shows what scale error or frame rate would explain the difference.
+It is the best single check of your setup, because it tests the calibration and frame rate together. *Launch Analyzer* shows
+the latest result, and tells you to redo it if the frame rate or calibration has changed since.
+
+## How speed and angle are measured
+
+Both are measured at the **first clear point**: the first frame after release in which the whole ball is visible. The
+angle is relative to horizontal in the direction of travel, and negative means downward. There are two fits:
+
+| Fit | What it does | When to use it |
+|---|---|---|
+| **Early window** (default) | Separate quadratics for x(t) and y(t) over the first 0.15 s, or at least 6 points | General use. It assumes nothing about drag |
+| **Drag model** | Gravity plus drag proportional to speed squared, up to the first impact | Low frame rates, or long clean flights |
+
+Both ignore outliers. Curving flight from spin (lift) is not modeled.
+
+- **Few points.** If the early window has fewer than 8 usable points, it grows by up to 60%, but only if that makes the result more certain.
+  The app says so when it happens. At 30 fps, 0.15 s holds only 6 points.
+- **Fits that disagree.** If the two speeds differ by more than 7%, you see a note. Above 15%, the shot is Low Confidence. If one fit is
+  higher every time, the cause is usually shared: a moved camera, balls flying toward or away from it, or a wrong scale or frame rate.
+- **No speed or angle.** This happens with fewer than 4 clear points, if the ball's size changes too much from frame to frame, or if the
+  likely error is more than half the speed.
+
+## Accuracy on synthetic video
+
+`verify.py` renders videos with known launches and runs the full pipeline on them, using exact calibration points. The
+balls have holes, glare, motion blur and floor bounces, and start hidden behind a launcher. These are the worst errors in each case:
+
+| Case | Shots counted | Early window: speed | angle | Drag model: speed | angle |
+|---|---|---|---|---|---|
+| 30 fps, no drag | 4 of 4 | 0.2% | 0.07° | 0.0% | 0.01° |
+| 30 fps, drag | 4 of 4 | 0.6% | 0.11° | 0.0% | 0.01° |
+| 60 fps, no drag | 4 of 4 | 0.2% | 0.10° | 0.0% | 0.01° |
+| 60 fps, drag | 4 of 4 | 0.6% | 0.20° | 0.0% | 0.00° |
+| 240 fps, no drag | 4 of 4 | 0.2% | 0.06° | 0.0% | 0.00° |
+| 240 fps, drag | 4 of 4 | 0.9% | 0.14° | 0.0% | 0.00° |
+| 60 fps, 3 balls in the air | 3 of 3 | 0.4% | 0.12° | 0.1% | 0.01° |
+| 240 fps, 3 balls in the air | 3 of 3 | 0.5% | 0.05° | 0.2% | 0.04° |
+| 60 fps, frames missing (VFR) | 4 of 4 | 0.6% | 0.20° | 0.0% | 0.01° |
+| 60 fps, camera tilted 6° | 4 of 4 | 0.6% | 0.21° | 0.1% | 0.01° |
+| 60 fps, heavy blur (1/120 s) | 4 of 4 | 0.5% | 0.19° | 0.1% | 0.01° |
+| 240 fps played at 30, HEVC | 4 of 4 | 0.9% | 0.07° | 0.1% | 0.00° |
+| 60 fps, angled view (30°) | 4 of 4 | 1.7% | 0.18° | 1.2% | 0.04° |
+| 60 fps, leaves and re-enters | 2 of 2 | 0.5% | 0.10° | 0.0% | 0.00° |
+| 60 fps, floor bounce | 2 of 2 | 0.3% | 0.21° | 0.1% | 0.00° |
+| 60 fps, hidden behind a post | 2 of 2 | 0.4% | 0.10° | 0.0% | 0.01° |
+| 240 fps, angled view (30°) | 4 of 4 | 1.9% | 0.20° | 1.2% | 0.04° |
+| 240 fps, leaves and re-enters | 2 of 2 | 1.0% | 0.09° | 0.0% | 0.00° |
+| 240 fps, floor bounce | 2 of 2 | 0.2% | 0.19° | 0.0% | 0.01° |
+| 240 fps, hidden behind a post | 2 of 2 | 0.4% | 0.15° | 0.0% | 0.00° |
+
+The angled view uses corners clicked to the nearest pixel, which causes most of its larger error.
+
+Drop test (true value 32.2): 32.4 ft/s² at 30 fps, 32.4 ft/s² at 60 fps, 32.2 ft/s² at 240 fps.
+
+The ± was checked too, on 157 random launches in synthetic videos at 30 to 240 fps with different blur, over a third of them noisy and very
+short. The true speed was inside the ± in 92% of them, and the true angle in 96%.
+
+Real footage will do worse, because calibration clicks, lens distortion, lighting and flight toward or away from the
+camera all add error. The drag model looks nearly perfect here partly because the simulator uses the same drag law.
+
+## Tests
+
+```
+.venv/bin/python verify.py            # accuracy table, a minute or more
+.venv/bin/python verify.py angled     # only some cases
+.venv/bin/pip install pytest          # once
+.venv/bin/python -m pytest tests      # unit tests
+```
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `Start Pollen LaunchLab.command`, `.bat` | Start the app with a double-click, on a Mac or on Windows |
+| `start.py` | What both start files run: first-time setup, then the app |
+| `app.py` | Interface |
+| `canvas.py`, `canvas.js` | Drawing on the video frame in the browser |
+| `review.py`, `picker.js`, `tracks.js`, `outbox.js` | The shot list with tags, and the Rejected tab |
+| `video.py` | Decoding, FFmpeg conversion, frame timing |
+| `tracker.py` | Detection, tracking, fits, drop test |
+| `project.py` | Saving and opening project files |
+| `report.py` | The PDF report |
+| `synth.py`, `verify.py` | Synthetic videos and the accuracy check |
+| `tests/` | Unit tests |
+| `.streamlit/config.toml` | Upload limit, and the light and dark colors |
+| `.venv/`, `static/` | Created by the app. Safe to delete while it is stopped |

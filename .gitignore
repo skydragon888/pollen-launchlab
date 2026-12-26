@@ -1,0 +1,49 @@
+# Python and test files that are made again automatically
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Videos
+*.mov
+*.mp4
+*.m4v
+*.avi
+*.mkv
+*.webm
+*.hevc
+*.mts
+*.3gp
+*.MOV
+*.MP4
+*.M4V
+*.AVI
+
+# Saved projects, settings and results
+*.launchlab
+*.pdf
+*.csv
+*.json
+*.zip
+*.png
+*.jpg
+*.jpeg
+*.heic
+*.HEIC
+
+# Passwords and private settings
+.env
+.env.*
+secrets.toml
+*.pem
+*.key
+credentials*
+
+# Mac, Windows and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/
+*.log
