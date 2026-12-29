@@ -26,6 +26,7 @@ def state(**own):
                 "video": video, "video_name": "clip.mov", "file_id": "5-ab", "mark": "5-ab", "detections": blobs, "stills": stills,
                 "detect_key": ("5-ab", (20, 90, 90), (40, 255, 255), 9, None), "split": frozenset({"1:2:3"}),
                 "edits": {"1:2:3": {"deleted": {np.int64(4), 2}, "release": None}}, "excluded": ["a"],
+                "suggested": {"fps": 60.0, "spots": [(3, 10.5, 20.0, 8.0)]},
                 "size_last": (("5-ab", tr.Geometry(6.0, 1.5)), tr.SizeCheck(2.8, 17.0, 6.0, 9, False)), **own}}}
 
 
@@ -38,7 +39,7 @@ def test_a_project_comes_back_the_same():
     assert all(np.array_equal(x, y, equal_nan=True) and x.dtype == y.dtype for x, y in zip(a["detections"], b["detections"]))
     assert len(a["detections"]) == len(b["detections"])
     assert b["edits"] == {"1:2:3": {"deleted": {2, 4}, "release": None}}
-    for k in ("detect_key", "split", "excluded", "size_last"):
+    for k in ("detect_key", "split", "excluded", "size_last", "suggested"):
         assert a[k] == b[k] and type(a[k]) is type(b[k])
     assert b["video"].path == "" and np.array_equal(a["video"].pts, b["video"].pts) and b["video"].notes == ["n"]
     assert np.array_equal(a["stills"].images[0], b["stills"].images[0]) and b["stills"].frames == [0]
@@ -47,7 +48,8 @@ def test_a_project_comes_back_the_same():
 
 
 @pytest.mark.parametrize("own", [{"cal_frame": 99}, {"detections": [np.zeros((1, 4))] * 5}, {"zone": (5, 5, 1, 1)},
-                                 {"detections": [np.zeros((1, 9))]}, {"edits": []}])
+                                 {"detections": [np.zeros((1, 9))]}, {"edits": []},
+                                 {"suggested": {"fps": 60.0, "spots": [(9, 1.0, 1.0, 1.0)]}}])
 def test_a_project_the_page_could_not_show_is_refused(own):
     with pytest.raises(project.ProjectError, match="damaged"):
         project.load(project.save(state(**own), "2026-12-25T10:00", "2.1"))

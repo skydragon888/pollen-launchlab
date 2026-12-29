@@ -57,7 +57,9 @@ FFmpeg is included through the `imageio-ffmpeg` package, so there is nothing els
 
 - Put the phone **side-on** to the flight, still and level, and as far back as practical. If you can only film from an
   angle, use *Angled View* (below).
-- Use 120 or 240 fps and bright light. A fast shutter matters: at slow shutter speeds the ball smears into a faint streak
+- **Use slow motion (120 or 240 fps).** Higher fps is more accurate, because the app sees the ball more often in each flight and the ball
+  blurs less.
+- Use bright light. A fast shutter matters: at slow shutter speeds the ball smears into a faint streak
   that the color mask cannot find.
 - Hold a ruler or yardstick (or stand the rectangle, for *Angled View*) **where the ball flies**, at the same distance from the camera
   as the ball. If it is closer or farther away, all speeds are wrong. This is the most common mistake.
@@ -83,8 +85,15 @@ FFmpeg is included through the `imageio-ffmpeg` package, so there is nothing els
    The **Ball Size** bar at the top of the page then compares the ball in the video with a real 2.80-inch ball. It stays
    visible while you scroll. Click it for the full details, which are also shown beside the masks in step 3. After you change a
    setting, it shows the old and new size for a few seconds. If there is no size yet, it says what to do next.
-3. **Ball Color.** Click the ball, then adjust the sliders until the right-hand mask shows one solid blob per ball.
+3. **Ball Color.** The app looks for clear frames with a ball in midair and starts on the first one. A dashed circle marks the likely
+   ball. **Click the ball** to set its color, then adjust the sliders until the right-hand mask shows one solid blob per ball.
    *Draw Region* limits the search to a box.
+   - Up to 5 such frames are marked with dots under the slider. Click a dot to go to its frame, or use *Previous Suggestion* and
+     *Next Suggestion*. The yellow dot is the one you are looking at.
+   - The search starts by itself. It takes a few seconds, up to half a minute for a long video with few balls. It runs once per video, and
+     the project file keeps the result.
+   - The slider still works as usual. Once you use it, the frame never moves by itself. If no ball is found, the app says so and starts on
+     the first frame.
 4. **Find Shots.**
    - **Draw a launch zone** around the launcher (recommended). Only shots that start inside it count. You can skip it, but then bounces and
      balls seen twice may be counted as extra shots.
@@ -92,8 +101,8 @@ FFmpeg is included through the `imageio-ffmpeg` package, so there is nothing els
    - **Check the box** if the ruler was in line with the ball's path. If you leave it empty, the results show a warning.
    - Press *Track All Shots*.
 5. **Results.** Averages, standard deviations (also as a percent of the average), charts, a table with CSV export, and trajectories.
-6. **Review and Correct.** Pick a shot from the list, where a tag shows the confidence of each one. Click a tracked point to delete or restore it, move the release frame, exclude shots, split
-   a joined shot, or make an overlay video.
+6. **Review and Correct.** Pick a shot from the list, where a tag shows the confidence of each one. Click a tracked point to delete or restore it, set where the flight
+   starts and ends, exclude shots, split a joined shot, or make an overlay video.
 
 Drag a box to move it, its edges or corners to resize it, or outside it to draw a new one. Press Esc to cancel a drag.
 
@@ -122,11 +131,51 @@ sharing results, the PDF report is the better choice.
 share the frame rate, calibration and ball color. If the two videos were filmed differently, turn on **Use Separate Settings for
 This Video** in step 1. The search region is always separate, because a drop and a launch cross different parts of the picture.
 
+### Moving and zooming a graph
+
+Every graph works the same way, and none of it needs the keyboard:
+
+| To do this | Do this |
+|---|---|
+| **Move** | Drag |
+| **Zoom** | Pinch on a trackpad, or press **+** and **−** |
+| **Zoom by scrolling** | Click the graph first. It gets a yellow outline until the mouse leaves it. Otherwise, scrolling moves the page |
+| **Go back** | Double-click, or press **Reset** |
+
+A graph stops at the edge of its data, so you cannot get lost.
+
 ### Charts by shot
 
-Every shot in the averages is a dot at its own number. Point at a dot to see its shot number, value and confidence. Drag to zoom in, and
-double-click to zoom out. The axis labels as many shot numbers as fit, and adds more when you zoom in. The dashed line is the average,
+Every shot in the averages is a dot at its own number. Point at a dot to see its shot number, value and confidence. The axis labels as many shot numbers as fit, and adds more when you zoom in. The dashed line is the average,
 and the shaded band is one standard deviation above and below it. Hollow dots are Low Confidence. The PDF report has the same charts.
+
+### Shot table and trajectories
+
+- **Shot Table.** It has the same tags as the shot list in step 6. Click a column title to sort: up, down, then back to shot order.
+- **Trajectories.** The shot chosen in step 6 is highlighted. The solid line, *Used for Speed and Angle*, is the early window. The thin dashed
+  line, *Full Flight*, is the drag model over the whole flight. Other shots show only their early window. Across and up have
+  the same scale, so the arcs have their true shape.
+- **Only points?** Then the drag model does not follow that shot well: more than 1 in 10 points are over a ball's width (2.8 in) away from it.
+  Spin, or flight toward or away from the camera, can cause this. It does not change the speed or angle.
+
+### Where a flight starts and ends
+
+A flight goes from the release until the ball lands, bounces, hits something or leaves the picture. The picture in step 6 shows every point:
+
+| Point | Meaning |
+|---|---|
+| **White** | Used for the speed and angle |
+| **Orange ring** | In the flight, but not used for the speed and angle. Most are simply later than the early window |
+| **Gray ring** | Outside the flight. **Click it to see why** |
+| **Red cross** | Deleted by you |
+
+- **Is an end wrong?** Choose *Set First Point* or *Set Last Point* and click a point. You can also move the two ends of the *First and last
+  flight point* slider, or click a gray point and press *Start Here* or *End Here*.
+- **Undo** takes back your last change to the shot. **Reset** removes all of them.
+- **A ball may look bigger or smaller for a moment**, because of blur or a dark background. It stays in the flight as long as its center is
+  on the path. If its center is off the path, it is probably half hidden or touching another ball, so it is not measured.
+- **A short gap or a bad point or two does not end a flight.**
+- A ball cut off by the edge of the picture is not drawn, because its center cannot be measured.
 
 ### Standard deviation as a percent
 
@@ -139,7 +188,13 @@ The standard deviation shows how much your shots vary. Beside it is the same num
 
 ### Confidence: how accurate is each shot?
 
-Every speed and angle comes with its likely error, such as **24.8 ± 0.9 ft/s**. About 9 times in 10, the true value is inside the ±.
+Every speed and angle comes with its likely error:
+
+> Exit Speed: **20.4 ± 0.3 ft/s**<br>
+> Launch Angle: **63.5° ± 0.4°**
+
+The ± number is the likely measurement error for this one shot. It is not the standard deviation, which shows how much your shots vary
+from each other. About 9 times in 10, the true value is inside the ±.
 The app works the error out from the number of points, the time they cover, their scatter and the blur. It also gets larger if the
 ball's size shows that the scale is off.
 
@@ -192,8 +247,8 @@ The *Rejected* tab shows every track that was not counted, drawn over the video 
 - **Point** at a path to see its ID, time, reason, distance, speed and number of points. If several paths run through the same spot, the
   message names the others too.
 - **Click** paths or table rows to select them, as many as you like. Then press *Add Back Selected*. *Undo* takes it back.
-- **Filter** by reason or time, or turn on *Show Selected Only*. Drag over the picture to zoom in, and double-click it to zoom out.
-- **Tracks you add back are measured like any other shot**, with a ± and a release frame you can change in step 6. If the ball waited in the
+- **Filter** by reason or time, or turn on *Show Selected Only*.
+- **Tracks you add back are measured like any other shot**, with a ± and flight points you can change in step 6. If the ball waited in the
   launcher first, only the flight is used. With 2 or 3 points, the app assumes normal gravity and marks the shot Low Confidence.
   Only a track with fewer than 2 clear points has no result.
 - Tracks you added back turn green and stay in the list, so every track keeps its ID. Select one and press *Reject Again* to remove it.
@@ -203,9 +258,9 @@ The *Rejected* tab shows every track that was not counted, drawn over the video 
 - **Joined shots.** If a ball leaves the frame and comes back, or is hidden for a moment, the pieces become one shot when the later
   piece is where gravity and drag say it should be. Joined shots are marked "Check", and you can split them. A ball that
   bounces while out of sight is not joined, because its motion no longer matches.
-- **Balls seen again.** In front of something dark, such as a TV, a ball looks wider and can get lost. A ball can also leave over the top
-  of the picture and come back. The app follows it, so it counts once, and measures only the launch. The table says "Seen again", and you can
-  split it in step 6. A bounce that is found later can still count as a shot, so draw a launch zone.
+- **Balls seen again.** A ball can leave over the top of the picture and come back. The app follows it, so it counts once, and measures only
+  the launch. The table says "Seen again", and you can split it in step 6. A ball that looks bigger in front of something dark, such as a TV, is
+  followed too, and its flight goes on. A bounce that is found later can still count as a shot, so draw a launch zone.
 - **Shot count.** You get a warning if the count differs from the number of balls you entered.
 - **Moved camera.** The background is compared with the picture you calibrated on. A very plain background cannot be
   checked, and the app says so.
@@ -253,7 +308,7 @@ balls have holes, glare, motion blur and floor bounces, and start hidden behind 
 | 240 fps, no drag | 4 of 4 | 0.2% | 0.06° | 0.0% | 0.00° |
 | 240 fps, drag | 4 of 4 | 0.9% | 0.14° | 0.0% | 0.00° |
 | 60 fps, 3 balls in the air | 3 of 3 | 0.4% | 0.12° | 0.1% | 0.01° |
-| 240 fps, 3 balls in the air | 3 of 3 | 0.5% | 0.05° | 0.2% | 0.04° |
+| 240 fps, 3 balls in the air | 3 of 3 | 0.5% | 0.05° | 0.0% | 0.00° |
 | 60 fps, frames missing (VFR) | 4 of 4 | 0.6% | 0.20° | 0.0% | 0.01° |
 | 60 fps, camera tilted 6° | 4 of 4 | 0.6% | 0.21° | 0.1% | 0.01° |
 | 60 fps, heavy blur (1/120 s) | 4 of 4 | 0.5% | 0.19° | 0.1% | 0.01° |
@@ -267,7 +322,7 @@ balls have holes, glare, motion blur and floor bounces, and start hidden behind 
 | 240 fps, floor bounce | 2 of 2 | 0.2% | 0.19° | 0.0% | 0.01° |
 | 240 fps, hidden behind a post | 2 of 2 | 0.4% | 0.15° | 0.0% | 0.00° |
 | 60 fps, flicker and glare | 4 of 4 | 0.7% | 0.20° | 0.0% | 0.01° |
-| 240 fps, flicker and glare | 4 of 4 | 0.8% | 0.08° | 0.1% | 0.01° |
+| 240 fps, flicker and glare | 4 of 4 | 0.8% | 0.08° | 0.0% | 0.00° |
 
 The angled view uses corners clicked to the nearest pixel, which causes most of its larger error.
 
@@ -296,8 +351,10 @@ camera all add error. The drag model looks nearly perfect here partly because th
 | `start.py` | What both start files run: first-time setup, then the app |
 | `app.py` | Interface |
 | `canvas.py`, `canvas.js` | Drawing on the video frame in the browser |
-| `review.py`, `picker.js`, `tracks.js`, `shotchart.js`, `outbox.js` | The shot list with tags, the Rejected tab, and the charts by shot |
+| `graph.js`, `chart.js` | Moving and zooming every graph, and drawing the charts |
+| `review.py`, `picker.js`, `shottable.js`, `tracks.js`, `marks.js`, `outbox.js` | The shot list and shot table with tags, the Rejected tab, and the suggested frames |
 | `video.py` | Decoding, FFmpeg conversion, frame timing |
+| `suggest.py` | Finding frames with a ball in midair |
 | `tracker.py` | Detection, tracking, fits, drop test |
 | `project.py` | Saving and opening project files |
 | `report.py` | The PDF report |

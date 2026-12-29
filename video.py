@@ -212,6 +212,40 @@ def stream_frames(video: Video, first: int, count: int = 1):
             cap.release()
 
 
+def bursts(video: Video, starts, count: int, step: int):
+    """A list of `count` working frames, `step` apart, for every start. A list is shorter if the frames cannot be read.
+
+    One reader does all the jumps, which is much faster than opening the video for each. Where it lands is checked as in
+    stream_frames.
+    """
+    cap = _capture(video.path)
+    try:
+        zero = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000 if cap.grab() else None
+        for first in starts:
+            out = []
+            for back in (0, 30) if zero is not None else ():
+                cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, first - back))
+                if not cap.grab():
+                    continue
+                t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000 - zero
+                here = int(np.argmin(np.abs(video.pts - t)))
+                if here > first or abs(video.pts[here] - t) > 0.3 / video.fps:
+                    continue
+                ok = True
+                while ok and here < first:
+                    ok, here = cap.grab(), here + 1
+                while ok and len(out) < count:
+                    ok, frame = cap.retrieve()
+                    if ok:
+                        out.append(to_working(frame))
+                        for _ in range(step if len(out) < count else 0):
+                            ok = ok and cap.grab()
+                break
+            yield out
+    finally:
+        cap.release()
+
+
 def write_clip(images, path: str, fps: float) -> None:
     """Write BGR images as an H.264 file that browsers can play."""
     proc = None

@@ -224,6 +224,7 @@ class View {
       }
     }
     for (const [x, y, radius] of d.circles || []) this.ring(s([x, y]), radius * f + 2, "#fff");
+    if (d.hint) this.hint(s(d.hint), d.hint[2] * f + 8);
     for (const line of d.fixed || []) this.points(line.points.map(s), false, [line.label]);
     if (d.tool === "points") this.points((this.marks || []).map(s), d.closed, d.labels);
     if (this.flash) this.ring(s(this.flash), 9, POLLEN);
@@ -258,6 +259,16 @@ class View {
       g.strokeStyle = c; g.lineWidth = width;
       g.beginPath(); g.arc(x, y, radius, 0, 2 * Math.PI); g.stroke();
     }
+  }
+
+  hint([x, y], radius) {  // a light circle around something the app only suggests
+    const g = this.g;
+    g.setLineDash([5, 5]);
+    for (const [color, shift] of [["rgba(29, 37, 42, .75)", 0], ["rgba(255, 255, 255, .85)", 5]]) {
+      g.strokeStyle = color; g.lineWidth = 1.5; g.lineDashOffset = shift; g.lineCap = "butt";
+      g.beginPath(); g.arc(x, y, radius, 0, 2 * Math.PI); g.stroke();
+    }
+    g.setLineDash([]);
   }
 
   tag(text, x, y, side) {

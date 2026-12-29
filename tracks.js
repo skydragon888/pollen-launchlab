@@ -1,7 +1,6 @@
 // The Rejected tab: a Plotly chart of every path over the video frame, and a table, sharing one selection. Hovering,
-// selecting and filtering happen here. Python hears only about Add Back, Reject Again and Undo. outbox.js comes first.
+// selecting and filtering happen here. Python hears only about Add Back, Reject Again and Undo. outbox.js and graph.js come first.
 const POLLEN = "#F2B400", INK = "rgba(20, 16, 8, .8)", GREEN = "#4ADE9C", WHITE = "#fff";
-const BAR = 34;      // room above the picture for the zoom buttons
 const REACH = 14;    // how near to a path the mouse must be, in screen pixels
 
 export default function ({ data, parentElement, setStateValue }) {
@@ -18,6 +17,7 @@ class Tracks {
     const get = (name) => root.querySelector(`.rj-${name}`);
     for (const n of ["reason", "from", "to", "only", "chart", "plot", "over", "tip", "note", "back", "again", "undo", "clear", "count", "scroll", "body", "none"]) this[n] = get(n);
     this.out = new Outbox();
+    this.graph = new Graph(this.plot, { before: this.chart, moved: () => this.hover(null) });
     this.chosen = new Set();
     this.hovered = null;
     this.rows = new Map();
@@ -49,6 +49,7 @@ class Tracks {
   close() {
     this.closed = true;
     this.out.close();
+    this.graph.close();
     this.watch.disconnect();
     window.removeEventListener("pointerup", this.release, true);
     window.removeEventListener("beforeprint", this.paper);
@@ -78,7 +79,7 @@ class Tracks {
     if (drawn !== this.drawn) { this.drawn = drawn; this.table(); }
     this.refresh();
     if (!this.Plotly) {
-      loadPlotly(d.plotly).then((P) => { if (!this.closed) { this.Plotly = P; this.draw(); } },
+      loadPlotly(d.plotly).then((P) => { if (!this.closed) { this.Plotly = this.graph.Plotly = P; this.draw(); } },
         () => { this.none.textContent = "The chart could not be loaded. Reload the page to try again. The table still works."; this.none.hidden = false; });
     }
   }
@@ -157,13 +158,13 @@ class Tracks {
 
   // ---------------------------------------------------------------- hovering
   inPicture(e) {
-    const r = this.plot.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top - BAR;
-    return x >= 0 && y >= 0 && x <= r.width && y <= r.height - BAR ? [x, y] : null;
+    const r = this.plot.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    return x >= 0 && y >= 0 && x <= r.width && y <= r.height ? [x, y] : null;
   }
 
   view() {  // which part of the frame is shown, and its scale. The y axis points down, so its range ends at the top
     const { xaxis, yaxis } = this.plot._fullLayout, [x0, x1] = xaxis.range, [y1, y0] = yaxis.range;
-    return { x0, y0, kx: this.plot.clientWidth / (x1 - x0), ky: (this.plot.clientHeight - BAR) / (y1 - y0) };
+    return { x0, y0, kx: this.plot.clientWidth / (x1 - x0), ky: this.plot.clientHeight / (y1 - y0) };
   }
 
   nearest(e) {  // the nearest path, measured to its lines and not only to its points
@@ -194,7 +195,7 @@ class Tracks {
   }
 
   move(e) {
-    if (e.buttons || (e.target.closest && e.target.closest(".modebar"))) return this.hover(null);
+    if (e.buttons) return this.hover(null);
     const hit = this.nearest(e);
     this.hover(hit && hit.item, hit, e);
   }
@@ -211,7 +212,7 @@ class Tracks {
     this.tip.hidden = !hit;
     if (!hit) return;
     const lines = [make("div", "rj-title"), make("div", "", `${item.time.toFixed(2)} s · ${item.points} points`), make("div", "", item.reason),
-      make("div", "", `Traveled ${item.travel} in · ${item.speed} ft/s`)];
+      make("div", "", `Traveled ${item.travel} in · ${item.speed}`)];
     lines[0].append(make("b", "", item.id), ...pills(item.tags));
     if (hit.others.length) lines.push(make("div", "rj-also", `Also here: ${hit.others.slice(0, 6).join(", ")}${hit.others.length > 6 ? "…" : ""}`));
     this.tip.replaceChildren(...lines);
@@ -243,7 +244,7 @@ class Tracks {
   draw() {
     const d = this.d, room = Math.min(this.printing || this.chart.clientWidth, (640 * d.w) / d.h);
     if (!this.Plotly || !room || this.closed) return;
-    const width = Math.round(room), height = Math.round((room * d.h) / d.w) + BAR;
+    const width = Math.round(room), height = Math.round((room * d.h) / d.w);
     this.plot.style.width = `${width}px`;
     this.plot.style.height = `${height}px`;
     const path = (items, color, size) => {  // many paths as one line with gaps, which stays fast
@@ -255,19 +256,18 @@ class Tracks {
     const back = (i) => i.added, not = (i) => !i.added;
     const traces = [path(off, INK, 5), path(off.filter(not), POLLEN, 2), path(off.filter(back), GREEN, 2),
       path(on, INK, 11), path(on, WHITE, 8), path(on.filter(not), POLLEN, 4), path(on.filter(back), GREEN, 4)];
-    const axis = (range) => ({ range, visible: false, minallowed: 0, maxallowed: Math.max(...range), autorange: false });
+    const range = this.graph.fit({ limits: [0, d.w, 0, d.h], equal: true, flip: true, context: d.context, size: [width, height] });
+    const axis = (range) => ({ range, visible: false, autorange: false, fixedrange: true });
     const layout = {
-      width, height, margin: { l: 0, r: 0, t: BAR, b: 0 }, showlegend: false, hovermode: false, dragmode: "zoom", uirevision: d.context,
-      paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(140,130,112,.45)", modebar: { bgcolor: "rgba(0,0,0,0)", color: "#8C8270", activecolor: "#B87A00" },
-      xaxis: axis([0, d.w]), yaxis: { ...axis([d.h, 0]), scaleanchor: "x", scaleratio: 1 },
+      width, height, margin: { l: 0, r: 0, t: 0, b: 0 }, showlegend: false, hovermode: false, dragmode: false,
+      paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(140,130,112,.45)",
+      xaxis: axis(range.x), yaxis: axis(range.y),
       images: d.url ? [{ source: d.url, xref: "x", yref: "y", x: 0, y: 0, sizex: d.w, sizey: d.h, sizing: "stretch", layer: "below" }] : [],
       shapes: d.zone ? [{ type: "rect", x0: d.zone[0], y0: d.zone[1], x1: d.zone[2], y1: d.zone[3], line: { color: POLLEN, width: 1.5, dash: "dash" } }] : [],
     };
-    this.Plotly.react(this.plot, traces, layout, { displaylogo: false, showTips: false, displayModeBar: true, doubleClick: "reset",
-      modeBarButtons: [["zoom2d", "pan2d"], ["zoomIn2d", "zoomOut2d", "resetScale2d"]] });
-    if (!this.plotted) this.plot.on("plotly_relayout", () => this.hover(null));
+    this.Plotly.react(this.plot, traces, layout, FIXED);
     this.plotted = true;
-    Object.assign(this.over.style, { top: `${BAR}px`, width: `${width}px`, height: `${height - BAR}px` });
+    Object.assign(this.over.style, { top: 0, width: `${width}px`, height: `${height}px` });
     if (this.hovered) this.highlight();
   }
 }

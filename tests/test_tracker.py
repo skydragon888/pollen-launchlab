@@ -385,24 +385,26 @@ def waits_then_flies(scene, only=None):
     return k, np.arange(200) / fps, tr.Geometry(scene.ppi)
 
 
-def test_added_shot_that_waited_first_is_measured(one):
+ELSEWHERE = (0, 0, 1, 1)  # a launch zone that rejects everything
+
+
+@pytest.mark.parametrize("added", [False, True])
+def test_shot_that_waited_first_is_measured(one, added):
     scene = one[0]
     k, t, g = waits_then_flies(scene)
-    _, rejected = tr.sort_tracks([k], t, g)
-    assert rejected and not (rejected[0].shot and rejected[0].shot.early.speed > 5)
-    shot = tr.sort_tracks([k], t, g, added=[k.key])[0][0]
+    shot = tr.sort_tracks([k], t, g, zone=ELSEWHERE if added else None, added=[k.key])[0][0]
     truth = scene.balls[0]
     vx, vy = truth.state(truth.t0 + 1 / scene.capture_fps)[2:]
-    assert shot.added and shot.frames[0] == 121 and shot.key == k.key
+    assert shot.added == added and shot.frames[0] == 121 and shot.key == k.key
     assert abs(shot.early.speed - np.hypot(vx, vy)) <= shot.early.speed_err < 0.1 * shot.early.speed
     assert abs(shot.early.angle - np.degrees(np.arctan2(vy, vx))) <= shot.early.angle_err + 0.5
 
 
 def test_added_shot_can_be_corrected(one):
     k, t, g = waits_then_flies(one[0])
-    late = tr.sort_tracks([k], t, g, added=[k.key], edits={k.key: {"release": 126, "deleted": {128}}})[0][0]
+    late = tr.sort_tracks([k], t, g, zone=ELSEWHERE, added=[k.key], edits={k.key: {"release": 126, "deleted": {128}}})[0][0]
     assert late.added and late.frames[0] == 126 and 128 not in late.frames and not late.warnings
-    ruined = tr.sort_tracks([k], t, g, added=[k.key], edits={k.key: {"deleted": set(k.frames)}})[0][0]
+    ruined = tr.sort_tracks([k], t, g, zone=ELSEWHERE, added=[k.key], edits={k.key: {"deleted": set(k.frames)}})[0][0]
     assert ruined.added and ruined.early and "edits ignored" in ruined.warnings[0]
 
 

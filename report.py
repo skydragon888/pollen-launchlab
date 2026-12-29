@@ -254,14 +254,14 @@ FLAGGED = ("Low Confidence", "Needs Review")
 
 
 def shot_table(shots):
-    head = ["Shot", "Confidence", "In Average", "Angle", "Speed (ft/s)", "Points", "Fit Error (in)", "First Frame", "Notes"]
-    widths = [0.42, 1.02, 0.62, 0.78, 0.8, 0.5, 0.58, 0.52]
+    head = ["Shot", "Confidence", "In Average", "Launch Angle", "Exit Speed", "Points", "Fit Error (in)", "First Frame", "Notes"]
+    widths = [0.42, 1.02, 0.62, 0.88, 1.02, 0.5, 0.58, 0.52]
     bold = ParagraphStyle("th", parent=CELL, fontName="Helvetica-Bold", fontSize=7.5, leading=9)
     side = [MIDDLE, CELL, MIDDLE, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, CELL]
     rows = [[Paragraph(h, ParagraphStyle("th2", parent=bold, alignment=s.alignment)) for h, s in zip(head, side)]]
     for s in shots:
-        values = [s["shot"], s["label"], s["included"], "–" if s["angle"] is None else f"{s['angle']:.1f} ± {s['angle_err']:.1f}°",
-                  "–" if s["speed"] is None else f"{s['speed']:.1f} ± {s['speed_err']:.1f}", s["points"],
+        values = [s["shot"], s["label"], s["included"], "–" if s["angle"] is None else tr.angle_text(s["angle"], s["angle_err"]),
+                  "–" if s["speed"] is None else tr.speed_text(s["speed"], s["speed_err"]), s["points"],
                   "–" if s["error"] is None else f"{s['error']:.2f}", s["frame"], s["notes"]]
         rows.append([Paragraph(f"<b>{text(v)}</b>" if k == 1 and v in FLAGGED else text(v), st)
                      for k, (v, st) in enumerate(zip(values, side))])
@@ -315,7 +315,7 @@ def _launch(d):
     table = shot_table(d["shots"])
     out += [CondPageBreak(1.6 * inch), Paragraph("Every Shot", HEAD), table]  # the heading stays with the first rows
     out.append(Spacer(1, 4))
-    out.append(Paragraph("The number after ± is the likely error: about 9 times in 10, the true value is inside it, if the "
+    out.append(Paragraph(tr.ERROR_HELP + " About 9 times in 10, the true value is inside the ±, if the "
                          "calibration and frame rate are right. Shaded rows are Low Confidence or Needs Review. Shots that need review are counted, but never averaged.", NOTE))
     return out
 

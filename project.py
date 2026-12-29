@@ -139,9 +139,9 @@ PAIRS = {"h": (0, 179), "s": (0, 255), "v": (0, 255), "size": (0.2, 3.0)}
 CHOICES = {"fps_choice": (24, 25, 30, 60, 120, 240, "Custom"), "timing": ("auto", "timestamps", "constant"),
            "method": ("Side View", "Angled View"), "cal_tool": ("Set Distance", "Set Vertical"),
            "color_tool": ("Pick Color", "Draw Region"), "model": ("early", "drag"), "use_zone": (True, False),
-           "include_low": (True, False), "ruler_ok": (True, False), "rectangle_ok": (True, False), "carried": (True, False), "color_ok": (True, False), "analyzed": (True, False)}
+           "include_low": (True, False), "ruler_ok": (True, False), "rectangle_ok": (True, False), "carried": (True, False), "color_ok": (True, False), "frame_used": (True, False), "analyzed": (True, False)}
 POINTS = {"points": 2, "vertical": 2, "corners": 4}
-KINDS = {"edits": dict, "undo": dict, "redo": dict, "split": frozenset, "added": list, "added_undo": list, "excluded": list,
+KINDS = {"edits": dict, "undo": dict, "redo": dict, "suggested": dict, "split": frozenset, "added": list, "added_undo": list, "excluded": list,
          "file_id": str, "video_name": str, "mark": str, "stills": vid.Stills, "video": vid.Video, "detect_key": tuple}
 
 
@@ -181,6 +181,10 @@ def check(state):
         _require(own.get("file_id") and own.get("video_name"), "the video")
         for k in ("cal_frame", "color_frame", "zone_frame"):
             _require(k not in own or _number(own[k], 1, v.frames), k)
+        if "suggested" in own:
+            _require(_number(own["suggested"]["fps"], 1, 1000) and all(
+                len(p) == 4 and type(p[0]) is int and 0 <= p[0] < v.frames and all(_number(x, 0, 1e5) for x in p[1:])
+                for p in own["suggested"]["spots"]), "the suggested frames")
         if "detections" in own:
             _require(len(own["detections"]) == v.frames and own["detect_key"][0] == own["file_id"]
                      and all(b.ndim == 2 and b.shape[1] in (9, tr.COLUMNS) for b in own["detections"]), "the tracking")

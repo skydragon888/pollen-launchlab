@@ -1,6 +1,7 @@
-"""Parts of the page that run in the browser for checking shots: the shot list with tags, and the Rejected tab.
+"""Parts of the page that run in the browser: the graphs, the shot list with tags, the shot table, the Rejected tab, and the
+suggested frames of step 3.
 
-The browser handles hovering, selecting and filtering by itself (picker.js, tracks.js). Python hears only about
+The browser handles hovering, moving, zooming, selecting and filtering by itself (graph.js, picker.js, tracks.js). Python hears only about
 finished choices. outbox.js makes sure that none of them is lost while the page redraws.
 """
 from __future__ import annotations
@@ -8,6 +9,7 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
+import numpy as np
 import plotly
 import streamlit as st
 from streamlit.runtime import get_instance
@@ -68,7 +70,7 @@ TRACKS_CSS = """
 .rj img {display: block; border-radius: .25rem; max-width: none}
 .rj-shot {display: block; margin-top: .15rem; color: var(--muted); white-space: nowrap}
 @media print {
-  .rj-bar {display: none !important} .rj .modebar-container {display: none}
+  .rj-bar {display: none !important}
   .rj-scroll {max-height: none; overflow: visible; border: none} .rj thead th {position: static}
   .rj table {font-size: .68rem} .rj :is(td, th) {padding: .2rem .25rem !important; white-space: normal !important} .rj img {width: 71px; height: 40px}
   .rj td:first-child, .rj th:first-child {display: none} .rj-chart {break-inside: avoid} .rj tr {break-inside: avoid}
@@ -93,28 +95,89 @@ TRACKS_HTML = """
   </div>
   <div class="rj-scroll" tabindex="0" role="region" aria-label="Rejections table"><table>
     <thead><tr><th></th><th>ID</th><th>Tags</th><th>Preview</th><th>Time (s)</th><th>Reason</th><th class="num">Traveled (in)</th>
-      <th class="num">Speed (ft/s)</th><th class="num">Angle (°)</th><th class="num">Points</th><th class="num">Frame</th></tr></thead>
+      <th class="num">Speed</th><th class="num">Angle</th><th class="num">Points</th><th class="num">Frame</th></tr></thead>
     <tbody class="rj-body"></tbody></table></div>
 </div>
 """
 
 
-SHOTS_CSS = """
-.shots-plot {width: 100%; height: 360px; color: var(--ink); background-color: light-dark(#fff, #242019)}
+INK = "#010203"  # stands for the page's text color in a figure, which is another one in each theme
+GRAPH_CSS = """
+.theme-watch {transition: color 1ms}
+.graph {cursor: grab; border-radius: .4rem} .graph :is(.draglayer, .draglayer *) {cursor: inherit !important}
+.graph.scrolls {box-shadow: 0 0 0 2px #F2B400}
+.graph-moving, .graph-moving * {cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important}
+.graph-bar {display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; margin: 0 0 .35rem; font-size: .82rem; color: var(--muted)}
+.graph-hint {flex: 1 1 12rem} .graph-state {color: var(--ink); background: var(--chosen); border-radius: 1rem; padding: .05rem .6rem; font-weight: 600}
+.graph-state[hidden] {display: none}
+.graph-buttons {display: flex; gap: .3rem}
+.graph-bar .graph-buttons button {font: inherit; font-size: .9rem; font-weight: 600; min-width: 2rem; min-height: 1.9rem; padding: .1rem .6rem; color: var(--ink); cursor: pointer;
+        background: var(--st-secondary-background-color); border: 1px solid var(--st-border-color); border-radius: .5rem}
+.graph-bar .graph-buttons button:hover {border-color: var(--st-primary-color)} .graph-bar .graph-buttons button:focus-visible {outline: 2px solid #F2B400; outline-offset: 1px}
+@media print {.graph-bar {display: none} .graph.scrolls {box-shadow: none}}
+"""
+CHART_CSS = GRAPH_CSS + """
+.chart-plot {width: 100%; color: var(--ink); background-color: light-dark(#fff, #242019)}
+@media screen {.chart-plot text {fill: var(--ink) !important}}
+"""
+MARKS_CSS = """
+.strip {position: relative; height: 1.5rem; margin: 0 .38rem}
+button {position: absolute; top: 0; width: 1.5rem; height: 1.5rem; margin-left: -.75rem; padding: 0; background: none; border: none; cursor: pointer; outline: none}
+button::before {content: ""; position: absolute; left: 50%; top: 0; width: 2px; height: .5rem; margin-left: -1px; background: var(--muted)}
+button::after {content: ""; position: absolute; left: 50%; top: .4rem; width: .75rem; height: .75rem; transform: translateX(-50%); border-radius: 50%; box-sizing: border-box;
+        background: light-dark(#fff, #242019); border: 2px solid var(--muted)}
+button:is(.over, :focus-visible)::after {border-color: light-dark(#A86F00, #F2B400); box-shadow: 0 0 0 3px color-mix(in srgb, #F2B400 35%, transparent)}
+button.on {z-index: 1} button.on::before {background: light-dark(#A86F00, #F2B400)}
+button.on::after {width: 1rem; height: 1rem; background: #F2B400; border-color: light-dark(#7A5200, #FFE7A3)}
 """
 
 
-def _script(name):
-    return "\n".join((FOLDER / f).read_text(encoding="utf-8") for f in ("outbox.js", name))
+TABLE_CSS = TAG_CSS + """
+* {box-sizing: border-box}
+.scroll {max-height: 30rem; overflow: auto; border: 1px solid var(--st-border-color); border-radius: .6rem; color: var(--ink); font-size: .88rem}
+table {width: 100%; border-collapse: collapse; font-size: inherit}
+th {position: sticky; top: 0; z-index: 1; background: var(--quiet); text-align: left; font-weight: 600; padding: .45rem .55rem; white-space: nowrap}
+td {padding: .4rem .55rem; border-top: 1px solid var(--st-border-color); white-space: nowrap}
+.num {text-align: right; font-variant-numeric: tabular-nums} td.long {white-space: normal; min-width: 17rem}
+.tags {display: flex; gap: .4rem}
+button {font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer}
+.help {display: inline-grid; place-items: center; width: 1rem; height: 1rem; margin-left: .35rem; border: 1px solid var(--muted); border-radius: 50%;
+       font-size: .68rem; color: var(--muted); cursor: help}
+:is(button, .help):focus-visible {outline: 2px solid #F2B400; outline-offset: 1px}
+.tip {position: fixed; inset: auto; margin: 0; max-width: 22rem; padding: .5rem .7rem; border: 1px solid var(--muted); border-radius: .5rem; font-size: .87rem;
+      line-height: 1.45; color: var(--ink); background: light-dark(#fff, #242019); box-shadow: 0 4px 16px rgba(0, 0, 0, .3)}
+@media print {
+  .scroll {max-height: none; overflow: visible; border: none; font-size: .66rem; print-color-adjust: exact; -webkit-print-color-adjust: exact}
+  th {position: static} :is(th, td) {padding: .22rem .25rem; white-space: normal; vertical-align: top} td.long {min-width: 0}
+  .tag {font-size: .62rem; padding: .05rem .35rem} .help, .arrow {display: none} tr {break-inside: avoid}
+}
+"""
+
+
+def _script(*names):
+    return "\n".join((FOLDER / f).read_text(encoding="utf-8") for f in ("outbox.js", *names))
 
 
 _picker = st.components.v2.component("launchlab_picker", css=PICKER_CSS, js=_script("picker.js"), html=(
     '<button type="button" aria-haspopup="listbox" aria-expanded="false"></button><div class="list" role="listbox" popover="manual"></div>'))
 # Plotly puts its own styles in the page, so this one cannot be kept apart from it.
-_tracks = st.components.v2.component("launchlab_tracks", html=TRACKS_HTML, css=TRACKS_CSS, js=_script("tracks.js"), isolate_styles=False)
+_tracks = st.components.v2.component("launchlab_tracks", html=TRACKS_HTML, css=GRAPH_CSS + TRACKS_CSS, js=_script("graph.js", "tracks.js"),
+                                     isolate_styles=False)
 
-_shots = st.components.v2.component("launchlab_shots", html='<div class="shots-plot" role="img"></div>', css=SHOTS_CSS, js=_script("shotchart.js"),
-                                    isolate_styles=False)
+_chart = st.components.v2.component("launchlab_chart", html='<div class="chart-plot" role="img"></div>', css=CHART_CSS,
+                                    js=_script("graph.js", "chart.js"), isolate_styles=False)
+# Streamlit takes drawings out of st.html, so they are put in the page here. They use the page's own styles.
+_drawing = st.components.v2.component("launchlab_drawing", html="<div></div>", isolate_styles=False, js="""
+export default function ({ data, parentElement }) {
+  const box = parentElement.querySelector("div");
+  if (box.launchlabHtml !== data.html) box.innerHTML = box.launchlabHtml = data.html;
+}""")
+_marks = st.components.v2.component("launchlab_marks", html='<div class="strip" role="group" aria-label="Suggested frames"></div>', css=MARKS_CSS,
+                                    js=_script("marks.js"))
+
+_table = st.components.v2.component("launchlab_table", css=TABLE_CSS, js=_script("shottable.js"), html=(
+    '<div class="scroll" tabindex="0" role="region" aria-label="Shot table"><table><thead><tr></tr></thead><tbody></tbody></table></div>'
+    '<div class="tip" role="tooltip" popover="manual"></div>'))
 
 
 @st.cache_resource
@@ -154,13 +217,46 @@ def shot_picker(key, label, options, value, on_pick, context):
     _picker(key=key, on_edit_change=changed, data={"label": label, "options": options, "value": value, "context": context, "ack": ack})
 
 
+def shot_table(key, columns, rows):
+    """A table that can be sorted by clicking a title. A column is {"name", "help", "kind"}, where kind is "num", "long"
+    or "". A cell is {"text", "sort"}, or {"tags", "sort"} with (text, color) pairs."""
+    _table(key=key, data={"columns": columns, "rows": rows})
+
+
 def _plotly_url():
     return get_instance().media_file_mgr.add(_plotly_code(), "text/javascript", "plotly-code")
 
 
-def shot_chart(key, figure, label):
-    """A chart with shot numbers on its x-axis. The browser labels as many of them as fit."""
-    _shots(key=key, data={"figure": figure.to_json(), "label": label, "plotly": _plotly_url()})
+def drawing(key, content: str):
+    """HTML with SVG drawings, made by the app itself and never from a file or anything typed."""
+    _drawing(key=key, data={"html": content})
+
+
+def limits_of(x, y, margin=0.06):
+    """How far a graph may be moved: the area with data and a little more, below zero only if the data is there."""
+    out = []
+    for v in (x, y):
+        v = np.asarray(v, float)
+        low, high = float(np.nanmin(v)), float(np.nanmax(v))
+        more = max((high - low) * margin, 1e-3 * max(abs(low), abs(high), 1))
+        out += [max(0.0, low - more) if low >= 0 else low - more, min(0.0, high + more) if high < 0 else high + more]
+    return out
+
+
+def graph(key, figure, label, limits, context, height, equal=False, numbers=False, paper=690):
+    """A chart that can be moved and zoomed within `limits` (see graph.js). The view is kept until `context` changes.
+
+    `equal`: both scales stay the same. `numbers`: the x-axis has shot numbers, and as many are labeled as fit. `paper` is the
+    width when printing. The color INK in the figure becomes the text color of the page, in either theme.
+    """
+    _chart(key=key, data={"figure": figure.to_json(), "label": label, "limits": limits, "context": str(context), "height": height,
+                          "equal": equal, "numbers": numbers, "paper": paper, "ink": INK, "plotly": _plotly_url()})
+
+
+def frame_marks(key, frames, now, last, on_pick, context):
+    """Marks under a slider from 1 to `last`. A click on one calls `on_pick(frame)`."""
+    changed, ack = _listener(key, context, lambda f: on_pick(f) if f in frames else None)
+    _marks(key=key, on_edit_change=changed, data={"frames": frames, "now": now, "last": last, "context": context, "ack": ack})
 
 
 def track_review(key, items, size, picture, zone, can_undo, on_act, context):

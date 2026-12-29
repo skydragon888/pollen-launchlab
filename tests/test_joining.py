@@ -40,9 +40,10 @@ def test_a_flight_past_a_dark_object_is_one_shot(flight):
     detections, t, g, bounds = flight
     dark = widen(detections, range(13, 23), 2.0)
     shot, = shots_of(dark, t, g, bounds)
-    assert shot.came_back and shot.track.until < 13 < shot.track.frames[-1] and shot.frames[-1] < 13
-    before, = shots_of([d if f < 13 else d[:0] for f, d in enumerate(dark)], t, g, bounds)
-    assert shot.early.speed == before.early.speed and shot.early.angle == before.early.angle
+    plain, = shots_of(detections, t, g, bounds)
+    # Looking bigger does not move the ball's center, so its flight goes on to the same last point.
+    assert shot.track.until < 13 and not shot.came_back and shot.frames[-1] == plain.frames[-1] and set(range(13, 23)) <= set(shot.frames)
+    assert shot.early.speed == pytest.approx(plain.early.speed, rel=1e-3) and shot.early.angle == pytest.approx(plain.early.angle, abs=0.05)
 
 
 def test_the_user_can_split_it(flight):
@@ -53,11 +54,12 @@ def test_the_user_can_split_it(flight):
     assert first.key == shot.key and first.track.frames[-1] < 13 and second.frames[0] >= 23
 
 
-def test_something_too_wide_is_never_a_shot_or_measured(flight):
+def test_something_too_wide_is_never_a_shot(flight):
     detections, t, g, bounds = flight
     assert shots_of(widen(detections, range(len(detections)), 2.0), t, g, bounds) == []
     shot, = shots_of(widen(detections, range(13, len(detections)), 2.0), t, g, bounds)
-    assert shot.frames[-1] < 13 and not shot.came_back
+    plain, = shots_of(detections, t, g, bounds)  # but a ball that is already flying may start to look too wide
+    assert not shot.came_back and set(shot.frames) <= set(plain.frames) and shot.early.speed == pytest.approx(plain.early.speed, rel=1e-3)
 
 
 def path(first, start, velocity, n, fps=60, ball=20.0):
