@@ -44,3 +44,14 @@ function make(tag, className, text) {
 }
 
 const pills = (tags) => tags.map(([text, color]) => make("span", `tag ${color}`, text));
+
+function loadPlotly(url) {  // once for the page. It comes from this computer, so it works without the internet
+  return (window.launchlabPlotly ||= fetch(url).then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status)))).then((code) =>
+    new Promise((done, failed) => {
+      const script = document.createElement("script"), was = window.Plotly;
+      script.src = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      script.onload = () => { const mine = window.Plotly; if (was) window.Plotly = was; done(mine); };
+      script.onerror = failed;
+      document.head.appendChild(script);
+    })).catch((e) => { window.launchlabPlotly = null; throw e; }));
+}

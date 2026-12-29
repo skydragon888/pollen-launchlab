@@ -31,7 +31,7 @@ import tracker as tr
 import video as vid
 from canvas import canvas, jpeg, start_download
 
-VERSION = "2.6"
+VERSION = "2.7"
 FOLDER = Path(__file__).resolve().parent
 # Page colors live in .streamlit/config.toml, for the light and the dark theme. Chart colors must be
 # readable on both, so neutral ones are see-through and text takes the theme's own color.
@@ -147,6 +147,7 @@ button[role="radio"][aria-checked="true"] {background: var(--chosen) !important}
 [data-testid="stMetricLabel"] * {white-space: normal; overflow: visible}
 /* Narrow windows: stack the controls under the picture instead of squeezing them. */
 @media (max-width: 1150px) {[class*="st-key-card_"] [data-testid="stColumn"] {min-width: calc(50% - 1rem)}}
+[class*="st-key-card_"] [data-testid="stColumn"]:has(.shots-plot) {min-width: min(100%, 20rem)}
 [data-testid="stCheckbox"] [data-testid="stWidgetLabel"] * {white-space: normal; overflow: visible}
 [data-testid="stTab"][aria-selected="true"] p {color: var(--ink); font-weight: 650}
 /* Save & Open: file choosers look like the buttons around them. */
@@ -1113,22 +1114,29 @@ def style(fig, xtitle, ytitle, height=340):
     return fig
 
 
-def per_shot_chart(numbers, values, errors, low, unit, name):
+def per_shot_chart(numbers, values, errors, levels, unit, name, axis):
+    """Every shot of the averages by its number, with the average and one standard deviation around it."""
     values = np.asarray(values, float)
     mean = values.mean()
     fig = go.Figure()
+    for low, words in ((False, "Shot"), (True, tr.LOW)):
+        rows = [r for r in zip(numbers, values.tolist(), errors, levels) if (r[3] == tr.LOW) == low]
+        if rows:
+            fig.add_scatter(x=[r[0] for r in rows], y=[r[1] for r in rows], mode="markers", name=words, customdata=[(f"{r[2]:.1f}", r[3]) for r in rows],
+                            marker=dict(size=11 if len(values) <= 40 else 8, color=CLEAR if low else POLLEN, line=dict(color=AMBER, width=2 if len(values) <= 40 else 1.5)),
+                            hovertemplate=f"<b>Shot %{{x}}</b><br>{name}: %{{y:.1f}} ± %{{customdata[0]}}{unit}<br>"
+                                          "Confidence: %{customdata[1]}<extra></extra>")
     if len(values) > 1:
         sd = values.std(ddof=1)
-        fig.add_hrect(y0=mean - sd, y1=mean + sd, fillcolor=POLLEN, opacity=0.16, line_width=0)
-    fig.add_hline(y=mean, line=dict(color=NEUTRAL, width=1.5, dash="6px,4px"),
-                  annotation=dict(text=f"Average<br>{mean:.1f}{unit}", x=1, xanchor="left", yanchor="middle",
-                                  align="left"))
-    fig.add_scatter(x=numbers, y=values, mode="markers", customdata=[(f"{e:.1f}", tr.LOW if w else "") for e, w in zip(errors, low)],
-                    marker=dict(size=11, color=[CLEAR if w else POLLEN for w in low], line=dict(color=AMBER, width=2)),
-                    hovertemplate="Shot %{x}<br>" + name + " %{y:.1f} ± %{customdata[0]}" + unit + "<br>%{customdata[1]}<extra></extra>")
-    style(fig, "Shot", f"{name} ({unit.strip()})", 300)
-    fig.update_layout(margin_r=90)
-    fig.update_xaxes(tickvals=numbers, range=[min(numbers) - 0.6, max(numbers) + 0.6])
+        fig.add_hrect(y0=mean - sd, y1=mean + sd, fillcolor=POLLEN, opacity=0.16, line_width=0, layer="below",
+                      showlegend=True, name="± 1 Standard Deviation")
+    fig.add_hline(y=mean, line=dict(color=NEUTRAL, width=1.5, dash="6px,4px"), showlegend=True, name=f"Average: {mean:.1f}{unit}")
+    style(fig, "Shot Number", f"{name} ({axis})", 360)
+    ends = [min(numbers) - 0.6, max(numbers) + 0.6]
+    fig.update_xaxes(type="linear", tickmode="linear", tick0=0, dtick=10, tickangle=0, range=ends, minallowed=ends[0], maxallowed=ends[1])
+    fig.update_layout(template="none", showlegend=True, hovermode="closest", dragmode="zoom", uirevision=str(ss.file_id), margin=dict(l=58, r=10, t=74, b=45),
+                      modebar=dict(bgcolor=CLEAR, color=NEUTRAL, activecolor=AMBER),
+                      legend=dict(orientation="h", x=0, y=1.02, yanchor="bottom", font_size=11.5, itemclick=False, itemdoubleclick=False))
     return fig
 
 
@@ -2225,7 +2233,6 @@ with results:
         if used.empty:
             st.info("No shot is included in the averages. Bring some back in step 6, or include Low Confidence shots above.")
     angles, speeds = used["Launch angle (°)"], used["Exit speed (ft/s)"]
-    several = len(used) > 1
 
     def show(value, unit, ok):
         return f"{value:.1f}{unit}" if ok else "–"
@@ -2245,17 +2252,17 @@ with results:
         if used.empty:
             st.caption("Nothing to chart while no shot is included.")
         else:
-            numbers, warned = used["Shot"].tolist(), (used["Confidence"] == tr.LOW).tolist()
-            a, b = st.columns(2, gap="medium")
-            angle_err, speed_err = used["± Angle (°)"], used["± Speed (ft/s)"]
-            a.markdown("**Launch angle by shot**")
-            a.plotly_chart(per_shot_chart(numbers, angles, angle_err, warned, "°", "Launch angle"), width="stretch")
-            b.markdown("**Exit speed by shot**")
-            b.plotly_chart(per_shot_chart(numbers, speeds, speed_err, warned, " ft/s", "Exit speed"), width="stretch")
-            notes = (["Shaded band: within one standard deviation of the average."] if several else []) + (
-                ["Hollow dots: Low Confidence, see the warnings in the Shot Table tab."] if any(warned) else [])
-            if notes:
-                st.caption(" ".join(notes))
+            numbers, sure = used["Shot"].tolist(), used["Confidence"].tolist()
+            for place, key, name, unit, axis, values, errors in (
+                    (0, "angle", "Launch Angle", "°", "degrees", angles, used["± Angle (°)"]),
+                    (1, "speed", "Exit Speed", " ft/s", "ft/s", speeds, used["± Speed (ft/s)"])):
+                if not place:
+                    sides = st.columns(2, gap="medium")
+                with sides[place]:
+                    st.markdown(f"**{name} by Shot**")
+                    review.shot_chart(f"chart_{key}", per_shot_chart(numbers, values, errors, sure, unit, name, axis), f"{name} by shot")
+            st.caption("Point at a dot for details. Drag to zoom in, and double-click to zoom out."
+                       + (" Excluded shots, and shots that need review, are not shown." if len(used) < len(shots) else ""))
     with table_tab:
         brief = shot_table(shots, grades, ss.excluded, ss.include_low, ss.model, shared)
         shown = brief.drop(columns=["Confidence", "Tags"])

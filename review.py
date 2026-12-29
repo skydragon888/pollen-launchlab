@@ -99,6 +99,11 @@ TRACKS_HTML = """
 """
 
 
+SHOTS_CSS = """
+.shots-plot {width: 100%; height: 360px; color: var(--ink); background-color: light-dark(#fff, #242019)}
+"""
+
+
 def _script(name):
     return "\n".join((FOLDER / f).read_text(encoding="utf-8") for f in ("outbox.js", name))
 
@@ -107,6 +112,9 @@ _picker = st.components.v2.component("launchlab_picker", css=PICKER_CSS, js=_scr
     '<button type="button" aria-haspopup="listbox" aria-expanded="false"></button><div class="list" role="listbox" popover="manual"></div>'))
 # Plotly puts its own styles in the page, so this one cannot be kept apart from it.
 _tracks = st.components.v2.component("launchlab_tracks", html=TRACKS_HTML, css=TRACKS_CSS, js=_script("tracks.js"), isolate_styles=False)
+
+_shots = st.components.v2.component("launchlab_shots", html='<div class="shots-plot" role="img"></div>', css=SHOTS_CSS, js=_script("shotchart.js"),
+                                    isolate_styles=False)
 
 
 @st.cache_resource
@@ -146,6 +154,15 @@ def shot_picker(key, label, options, value, on_pick, context):
     _picker(key=key, on_edit_change=changed, data={"label": label, "options": options, "value": value, "context": context, "ack": ack})
 
 
+def _plotly_url():
+    return get_instance().media_file_mgr.add(_plotly_code(), "text/javascript", "plotly-code")
+
+
+def shot_chart(key, figure, label):
+    """A chart with shot numbers on its x-axis. The browser labels as many of them as fit."""
+    _shots(key=key, data={"figure": figure.to_json(), "label": label, "plotly": _plotly_url()})
+
+
 def track_review(key, items, size, picture, zone, can_undo, on_act, context):
     """The paths of the rejected tracks over a frame (JPEG bytes, or None), with a table. `on_act(what, keys)` is called
     with "add", "reject" or "undo"."""
@@ -155,4 +172,4 @@ def track_review(key, items, size, picture, zone, can_undo, on_act, context):
     _tracks(key=key, on_edit_change=changed, data={
         "items": items, "w": size[0], "h": size[1], "zone": zone, "undo": can_undo, "context": context, "ack": ack,
         "url": media.add(picture, "image/jpeg", f"tracks-{key}") if picture else None,
-        "plotly": media.add(_plotly_code(), "text/javascript", "plotly-code")})
+        "plotly": _plotly_url()})

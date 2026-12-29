@@ -94,7 +94,7 @@ class Chart(Flowable):
         super().__init__()
         self.width, self.height, self.right = WIDTH, height, right
         self.xtitle, self.ytitle, self.whole_x = xtitle, ytitle, whole_x
-        self.x, self.y, self.items = x, y, []
+        self.x, self.y, self.items, self.legend = x, y, [], []
         if equal:  # one foot is as long sideways as upwards
             w, h = self.width - 46 - right, height - 42
             scale = min(w / (x[1] - x[0]), h / (y[1] - y[0]))
@@ -108,8 +108,8 @@ class Chart(Flowable):
     def band(self, low, high):
         self.items.append(("band", low, high))
 
-    def level(self, y, words):
-        self.items.append(("level", y, words))
+    def level(self, y):
+        self.items.append(("level", y))
 
     def dots(self, xs, ys, hollow=None):
         self.items.append(("dots", list(zip(xs, ys, hollow if hollow is not None else [False] * len(xs)))))
@@ -119,7 +119,7 @@ class Chart(Flowable):
 
     def draw(self):
         c, left, bottom = self.canv, 46, 32
-        w, h = self.width - left - self.right, self.height - bottom - 10
+        w, h = self.width - left - self.right, self.height - bottom - (24 if self.legend else 10)
         px = lambda v: left + (v - self.x[0]) / (self.x[1] - self.x[0]) * w
         py = lambda v: bottom + (v - self.y[0]) / (self.y[1] - self.y[0]) * h
         for kind, *v in self.items:
@@ -137,10 +137,10 @@ class Chart(Flowable):
             c.drawRightString(left - 5, py(t) - 2.6, f"{t + 0.0:.{digits}f}")
         ticks, digits = _ticks(*self.x, most=max(2, int(w // 32)))
         if self.whole_x:
-            n, step = round(self.x[1] - self.x[0] - 1), 1
-            while n / step * 15 > w:
-                step += 1
-            ticks, digits = [k for k in self.whole_x if (k - self.whole_x[0]) % step == 0], 0
+            first, last = min(self.whole_x), max(self.whole_x)  # every shot if there is room, or else evenly spaced ones
+            least = pdfmetrics.stringWidth(str(last), "Helvetica", 7.5) + 7
+            step = next(s for s in (1, 2, 5, 10, 20, 50, 100, 200, 500, 10 ** 6) if px(s) - px(0) >= least)
+            ticks, digits = [k for k in range(first, last + 1) if k % step == 0], 0
         for t in ticks:
             c.setStrokeColor(LINE)
             c.line(px(t), bottom, px(t), bottom - 3)
@@ -182,12 +182,27 @@ class Chart(Flowable):
                     c.setFillColor(white if hollow else POLLEN)
                     c.circle(px(x), py(y), size, fill=1)
         c.restoreState()
-        for kind, *v in self.items:
-            if kind == "level":
-                c.setFillColor(INK)
-                c.setFont("Helvetica", 8)
-                for i, words in enumerate(v[1]):
-                    c.drawString(left + w + 7, py(v[0]) + 2 - 10 * i, words)
+        x, y = left, self.height - 9
+        for kind, words in self.legend:
+            c.setLineWidth(1.2)
+            if kind == "band":
+                c.setFillColor(BAND)
+                c.setStrokeColor(LINE)
+                c.setLineWidth(0.5)
+                c.rect(x, y - 1.5, 16, 8, fill=1)
+            elif kind == "level":
+                c.setStrokeColor(MUTED)
+                c.setDash(4, 3)
+                c.line(x, y + 2.5, x + 16, y + 2.5)
+                c.setDash()
+            else:
+                c.setStrokeColor(AMBER)
+                c.setFillColor(white if kind == "hollow" else POLLEN)
+                c.circle(x + 12, y + 2.5, 3, fill=1)
+            c.setFillColor(INK)
+            c.setFont("Helvetica", 8)
+            c.drawString(x + 20, y, words)
+            x += 20 + pdfmetrics.stringWidth(words, "Helvetica", 8) + 14
 
 
 def _range(values, least):
@@ -196,14 +211,16 @@ def _range(values, least):
     return low - pad, high + pad
 
 
-def shot_chart(numbers, values, low, unit, name, height):
+def shot_chart(numbers, values, low, unit, name, axis, height):
     values = np.asarray(values, float)
     mean, sd = values.mean(), values.std(ddof=1) if len(values) > 1 else 0.0
-    chart = Chart("Shot", f"{name} ({unit.strip()})", height, (min(numbers) - 0.6, max(numbers) + 0.6),
-                  _range([*values, mean - sd, mean + sd], 4), right=70, whole_x=numbers)
+    chart = Chart("Shot Number", f"{name} ({axis})", height, (min(numbers) - 0.6, max(numbers) + 0.6),
+                  _range([*values, mean - sd, mean + sd], 4), whole_x=numbers)
     if sd:
         chart.band(mean - sd, mean + sd)
-    chart.level(mean, ("Average", f"{mean:.1f}{unit}"))
+    chart.level(mean)
+    chart.legend = ([("dot", "Shot")] * (not all(low)) + [("hollow", "Low Confidence")] * any(low)
+                    + [("level", f"Average: {mean:.1f}{unit}")] + [("band", "± 1 Standard Deviation")] * bool(sd))
     chart.dots(numbers, values, low)
     return chart
 
@@ -263,7 +280,7 @@ def shot_table(shots):
 
 # --------------------------------------------------------------------- report
 def _launch(d):
-    several, some = d["n_used"] > 1, d["n_used"] > 0
+    some = d["n_used"] > 0
     show = lambda v, unit, ok: f"{v:.1f}{unit}" if ok else "–"
     def spread(average, sd, unit):
         amount, percent = tr.spread_text(sd, average, d["n_used"], unit)
@@ -282,13 +299,9 @@ def _launch(d):
     if used:
         numbers, low = [s["shot"] for s in used], [s["label"] in FLAGGED for s in used]
         out.append(Paragraph("Charts", HEAD))
-        for key, name, unit in (("angle", "Launch angle", "°"), ("speed", "Exit speed", " ft/s")):
-            out.append(KeepTogether([Paragraph(f"{name} by shot", SUB),
-                                     shot_chart(numbers, [s[key] for s in used], low, unit, name, 1.85 * inch)]))
-        words = (["Shaded band: within one standard deviation of the average."] if several else []) + (
-            ["Hollow dots: Low Confidence."] if any(low) else [])
-        if words:
-            out.append(Paragraph(" ".join(words), NOTE))
+        for key, name, unit, axis in (("angle", "Launch Angle", "°", "degrees"), ("speed", "Exit Speed", " ft/s", "ft/s")):
+            out.append(KeepTogether([Paragraph(f"{name} by Shot", SUB),
+                                     shot_chart(numbers, [s[key] for s in used], low, unit, name, axis, 2 * inch)]))
         curves = [s["curve"] for s in used]
         every = np.concatenate(curves + ([used[0]["path"]] if len(curves) == 1 else []))
         x, y = _range(every[:, 0], 2), _range(every[:, 1], 1)

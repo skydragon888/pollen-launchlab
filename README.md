@@ -122,6 +122,12 @@ sharing results, the PDF report is the better choice.
 share the frame rate, calibration and ball color. If the two videos were filmed differently, turn on **Use Separate Settings for
 This Video** in step 1. The search region is always separate, because a drop and a launch cross different parts of the picture.
 
+### Charts by shot
+
+Every shot in the averages is a dot at its own number. Point at a dot to see its shot number, value and confidence. Drag to zoom in, and
+double-click to zoom out. The axis labels as many shot numbers as fit, and adds more when you zoom in. The dashed line is the average,
+and the shaded band is one standard deviation above and below it. Hollow dots are Low Confidence. The PDF report has the same charts.
+
 ### Standard deviation as a percent
 
 The standard deviation shows how much your shots vary. Beside it is the same number as a percent of the average, such as
@@ -290,7 +296,7 @@ camera all add error. The drag model looks nearly perfect here partly because th
 | `start.py` | What both start files run: first-time setup, then the app |
 | `app.py` | Interface |
 | `canvas.py`, `canvas.js` | Drawing on the video frame in the browser |
-| `review.py`, `picker.js`, `tracks.js`, `outbox.js` | The shot list with tags, and the Rejected tab |
+| `review.py`, `picker.js`, `tracks.js`, `shotchart.js`, `outbox.js` | The shot list with tags, the Rejected tab, and the charts by shot |
 | `video.py` | Decoding, FFmpeg conversion, frame timing |
 | `tracker.py` | Detection, tracking, fits, drop test |
 | `project.py` | Saving and opening project files |

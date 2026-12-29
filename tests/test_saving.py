@@ -111,3 +111,21 @@ def test_report_is_letter_size_with_page_numbers(n):
     pages = raw.count(b"/Type /Page\n")
     assert raw.startswith(b"%PDF") and 1 <= pages <= 3 + n // 20
     assert raw.count(f"/MediaBox [ 0 0 {letter[0]:.0f} {letter[1]:.0f} ]".encode()) == pages
+
+
+@pytest.mark.parametrize("n,labels", [(5, [1, 2, 3, 4, 5]), (25, list(range(1, 26))), (60, list(range(5, 61, 5))), (93, list(range(5, 94, 5)))])
+def test_report_charts_label_evenly_spaced_shots(n, labels):
+    from reportlab.pdfgen.canvas import Canvas
+    drawn = []
+
+    class Spy(Canvas):
+        def drawCentredString(self, x, y, text, *args, **kw):
+            drawn.append((x, y, text))
+
+    numbers = list(range(1, n + 1))
+    chart = report.shot_chart(numbers, np.linspace(20, 30, n), [False] * n, "°", "Launch Angle", "degrees", 144)
+    chart.canv = Spy(io.BytesIO())
+    chart.draw()
+    shown = [(x, t) for x, y, t in drawn if y == 20]
+    assert [int(t) for _, t in shown] == labels
+    assert np.allclose(np.diff([x for x, _ in shown], 2), 0) and "Shot Number" in [t for _, _, t in drawn]
