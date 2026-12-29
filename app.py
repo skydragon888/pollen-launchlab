@@ -31,7 +31,7 @@ import tracker as tr
 import video as vid
 from canvas import canvas, jpeg, start_download
 
-VERSION = "2.4"
+VERSION = "2.5"
 FOLDER = Path(__file__).resolve().parent
 # Page colors live in .streamlit/config.toml, for the light and the dark theme. Chart colors must be
 # readable on both, so neutral ones are see-through and text takes the theme's own color.
@@ -845,7 +845,7 @@ def shot_table(shots, grades, excluded, include_low, model, hide=()):
         "Joined": ["Check" if s.joins else "" for s in shots],
         "Fit": ["" if s.early is None else MODELS["drag" if model == "drag" and s.drag else "early"] for s in shots],
         "Warnings": [(words(g.problems) or "See the message above about several shots") if g.level == tr.LOW else
-                     s.note or (words(g.problems) if g.level == tr.NEEDS_REVIEW else "")
+                     s.note or ("; ".join(g.problems.values()) if g.level == tr.NEEDS_REVIEW else "")
                      for s, g in zip(shots, grades)],
         "Notes": ["; ".join(filter(None, ["Added back by you" if s.added else "", words(g.problems) if g.level == tr.FAIR else "",
                                           words(g.notes)])) for s, g in zip(shots, grades)],
@@ -876,7 +876,7 @@ def camera_problem(ref, stills, ppi):
 def tracked_size(detections, capture_fps, geom):
     apart = max(1, round(0.02 * capture_fps))
     parts = [tr.moving_blobs(a, b) for a, b in zip(detections, detections[apart:])]
-    return tr.size_check(np.concatenate([p for p in parts if len(p)] or [np.empty((0, 9))]), geom)
+    return tr.size_check(np.concatenate([p for p in parts if len(p)] or [np.empty((0, tr.COLUMNS))]), geom)
 
 
 def shots_key(s, geom, capture_fps):
@@ -1435,7 +1435,7 @@ def moving_balls():
             got = memo("size_here", (ss.file_id, first, apart), lambda: vid.read_frames(video, first, apart + 1))
             if len(got) > apart:
                 parts = parts + moving_in(got[0], got[-1], key)
-    return np.concatenate([p for p in parts if len(p)] or [np.empty((0, 9))])
+    return np.concatenate([p for p in parts if len(p)] or [np.empty((0, tr.COLUMNS))])
 
 
 def measure_ball(geom):
@@ -1757,7 +1757,9 @@ with card(4):
     tracks = memo("tracks", link_key, link)
     n_seen = memo("seen", (ss.detect_key, geom, ss.size), lambda: sum(
         len(tr.ball_like(b, tr.BALL_IN * geom.ppi_at(b[:, :2]), ss.size)) > 0 for b in ss.detections))
-    st.caption(f"Tracked. A ball-like blob was visible in {n_seen} of {len(ss.detections)} frames.")
+    st.caption(f"Tracked. A ball-like blob was visible in {n_seen} of {len(ss.detections)} frames."
+               + ("" if drop_mode or all(b.shape[1] == tr.COLUMNS for b in ss.detections) else
+                  " This tracking is from an older version. Track again to also filter out light flashes."))
 nothing = "Check step 3 on a frame with the ball in flight: it should be one solid white blob. Then check the calibration."
 
 # 5a -------------------------------------------------------------- drop test

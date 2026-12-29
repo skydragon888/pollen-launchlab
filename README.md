@@ -127,7 +127,7 @@ ball's size shows that the scale is off.
 | **Good** | 5% | 2° | No tag | Yes |
 | **Fair** | 10% | 4° | A small note in step 6 | Yes |
 | **Low Confidence** | Worse than that | Worse than that | Yellow tag, and the reasons to the right of the shot's picture in step 6 | Yes, unless you turn off *Include Low Confidence Shots* |
-| **Needs Review** | – | – | Yellow tag. There is too little for a speed or angle, or a shot you added back hardly moved or has a ± above half of its speed | No |
+| **Needs Review** | – | – | Yellow tag. There is too little for a speed or angle, or to tell whether it flies like a ball. Or a shot you added back hardly moved or has a ± above half of its speed | No |
 
 - **Confidence never rejects a shot.** It only says how accurate the measurement is.
 - **You can change the limits** under *Advanced Settings* in step 5.
@@ -143,6 +143,26 @@ it is not listed.
 Two more tags show what you changed: **Added Back** (green) and **Excluded** (red). *Low Confidence* and *Needs Review* are yellow.
 A shot can have several tags, and most shots have none. The same tags are in the shot list, the *Shot Table* tab and the *Rejected*
 tab, and the line above the shot list counts them.
+
+### Lighting, glare and reflections
+
+The app checks that each shot moves like a flying ball.
+
+| What it checks | What fails |
+|---|---|
+| **Smooth path** | A reflection that jumps around. One bounce is fine |
+| **Gravity** | A path that does not curve down, or curves far too much. The limits are wide, to allow for air drag, small calibration errors and balls that fly toward or away from the camera |
+| **Steady size** | A blob that keeps changing its size suddenly |
+
+- **Clear failures** move to the *Rejected* tab with the reason **Doesn't Move Like a Ball**. You can add them back like any other track.
+- **Too few points to tell?** The shot stays, marked **Needs Review**. It is never rejected for having few points.
+- **Flashes are ignored completely.** If a ball-colored spot appears but the picture there hardly changes, or it blinks at one place, it is
+  light and not a ball. Things that sit still, such as wood close to the ball's color, cannot form a shot either.
+- **Gravity looks wrong in every shot?** Then the frame rate or calibration is probably wrong, so the shots stay and are marked Needs Review.
+- **A real ball can still be counted twice** if it is lost for a moment, such as in front of a TV, because the second part flies like a
+  ball too. Turn on *Use a Launch Zone* in step 4 to count only what starts at the launcher.
+
+Projects from version 2.4 or earlier get most of this right away. Track the video again to also filter out the flashes.
 
 ### Rejected tracks
 
@@ -222,6 +242,8 @@ balls have holes, glare, motion blur and floor bounces, and start hidden behind 
 | 240 fps, leaves and re-enters | 2 of 2 | 1.0% | 0.09° | 0.0% | 0.00° |
 | 240 fps, floor bounce | 2 of 2 | 0.2% | 0.19° | 0.0% | 0.01° |
 | 240 fps, hidden behind a post | 2 of 2 | 0.4% | 0.15° | 0.0% | 0.00° |
+| 60 fps, flicker and glare | 4 of 4 | 0.7% | 0.20° | 0.0% | 0.01° |
+| 240 fps, flicker and glare | 4 of 4 | 0.8% | 0.08° | 0.1% | 0.01° |
 
 The angled view uses corners clicked to the nearest pixel, which causes most of its larger error.
 

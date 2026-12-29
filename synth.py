@@ -70,6 +70,7 @@ class Scene:
     posts: tuple = ()             # (x0, y0, x1, y1) in feet, hiding the ball
     details: bool = False         # draw objects in the background
     bump: tuple | None = None     # (time, dx, dy): the camera jumps by some pixels
+    effects: tuple = ()           # Light below: things that are not balls
 
     def to_px(self, p):
         """Feet to pixels, including camera tilt about the image centre."""
@@ -99,13 +100,52 @@ class Scene:
         return np.arange(int(self.seconds * self.capture_fps)) / self.capture_fps if self.times is None else self.times
 
 
+@dataclass
+class Light:
+    """Something that light does and that can look like a ball. Positions in feet, as for a Ball.
+
+    "flicker": the whole picture gets brighter and darker, and tan spots turn ball yellow at times.
+    "switch": a lamp goes on and off every 0.3 s, with the same tan spots.
+    "blink": a yellow reflection flashes at one spot.
+    "slide": a yellow reflection glides in a straight line, as when a door with a window opens.
+    "dance": a yellow reflection jumps around and changes its size.
+    """
+    kind: str
+    x: float = 8.0
+    y: float = 5.0
+    speed: float = 12.0
+    t0: float = 0.2
+    seconds: float = 0.6
+    seed: int = 0
+
+
+def _add_light(img, e, i, t, scene):
+    r = 1.4 * scene.ppi
+    if e.kind in ("flicker", "switch"):
+        rng = np.random.default_rng(e.seed)
+        for at in rng.uniform([0.1, 0.15], [0.9, 0.9], (12, 2)) * scene.size:
+            _draw_ball(img, [at], rng.uniform(0.8, 1.3) * r, 0.0, (28, 72, 84))
+        gain = np.random.default_rng((e.seed, i)).uniform(0.85, 1.2) if e.kind == "flicker" else 1.5 if t % 0.6 > 0.3 else 1.0
+        return np.clip(img * gain, 0, 255).astype(np.uint8)
+    rng = np.random.default_rng((e.seed, i))
+    if not 0 <= t - e.t0 < e.seconds or (e.kind == "blink" and rng.random() < 0.5):
+        return img
+    at, size = np.array([e.x, e.y]), 1.0
+    if e.kind == "slide":
+        at = at + np.array([0.95, 0.3]) * e.speed * (t - e.t0)
+    elif e.kind == "dance":
+        at, size = at + rng.normal(0, 0.12, 2) + [e.speed * (t - e.t0), 0], rng.uniform(0.7, 1.5)
+    _draw_ball(img, [scene.to_px(at)], size * r, 0.0, (60, 225, 245))
+    return img
+
+
 def _disc(xx, yy, c, r):
     """Anti-aliased coverage of a disc, true to its radius."""
     return np.clip(r + 0.5 - np.hypot(xx - c[0], yy - c[1]), 0, 1)
 
 
-def _draw_ball(img, centers, r, spin):
-    """Average the ball over the positions it takes while the shutter is open."""
+def _draw_ball(img, centers, r, spin, plain=None):
+    """Average the ball over the positions it takes while the shutter is open. `plain`: a disc of that color instead."""
     centers = np.array(centers)
     h, w = img.shape[:2]
     x0, y0 = np.maximum(np.floor(centers.min(0) - r - 2), 0).astype(int)
@@ -122,7 +162,7 @@ def _draw_ball(img, centers, r, spin):
             a = spin + j * 2 * np.pi / 5
             marks.append((c + 0.55 * r * np.array([np.cos(a), np.sin(a)]), 0.16 * r, (40, 70, 75)))
         marks.append((c + r * np.array([-0.2, -0.4]), 0.2 * r, (245, 255, 255)))
-        for q, radius, color in marks:
+        for q, radius, color in marks if plain is None else [(c, r, plain)]:
             alpha = _disc(xx, yy, q, radius)[..., None]
             layer = layer * (1 - alpha) + np.array(color, float) * alpha
         total += layer
@@ -160,6 +200,8 @@ def frames(scene: Scene, seed: int = 0):
         for x0, y0, x1, y1 in scene.posts:
             corners = [scene.to_px(p) for p in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
             cv2.fillPoly(img, [np.round(corners).astype(np.int32)], (70, 75, 85))
+        for e in scene.effects:
+            img = _add_light(img, e, i, t, scene)
         if scene.bump and t >= scene.bump[0]:
             shift = np.float32([[1, 0, scene.bump[1]], [0, 1, scene.bump[2]]])
             img = cv2.warpAffine(img, shift, (w, h), borderMode=cv2.BORDER_REPLICATE)

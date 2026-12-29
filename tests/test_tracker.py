@@ -297,7 +297,9 @@ def test_few_points_never_reject_a_shot(tmp_path, fps, n, seen):
     assert len(shots) == 1 and len(shots[0].t) == n
     assert [r.reason for r in rejected] == ["Did not move"]
     if seen:
-        assert abs(shots[0].early.speed - 45) < shots[0].early.speed_err and shots[0].grade().level != tr.NEEDS_REVIEW
+        assert abs(shots[0].early.speed - 45) < shots[0].early.speed_err
+        # At 240 fps, 6 points last too short a time to show whether gravity acts.
+        assert (shots[0].grade().level == tr.NEEDS_REVIEW) == (fps == 240) == bool(shots[0].unsure)
     else:
         assert shots[0].early is None and f"Only {n} clear points" in shots[0].note
         assert shots[0].grade().level == tr.NEEDS_REVIEW

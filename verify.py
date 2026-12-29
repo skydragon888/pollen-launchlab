@@ -60,6 +60,12 @@ def hidden_scene(fps):
                        posts=((7, 0, 10, 10),))
 
 
+def light_scene(fps):
+    """Four shots among flicker, a flashing and a gliding reflection."""
+    lights = synth.Light("flicker"), synth.Light("blink", 8, 8.5), synth.Light("slide", 4, 6.5, 15, 1.4, 0.5)
+    return launch_scene(fps, K, effects=lights)
+
+
 CASES = {}
 for _fps in (30, 60, 240):
     for _k, _name in ((0.0, "no drag"), (K, "drag")):
@@ -74,6 +80,7 @@ for _fps in (60, 240):
     CASES[f"{_fps} fps, angled view (30°)"] = (angled_scene, (_fps,), {}, {})
     CASES[f"{_fps} fps, leaves and re-enters"] = (lob_scene, (_fps,), {}, {})
     CASES[f"{_fps} fps, floor bounce"] = (bounce_scene, (_fps,), {}, {})
+    CASES[f"{_fps} fps, flicker and glare"] = (light_scene, (_fps,), {}, {})
     CASES[f"{_fps} fps, hidden behind a post"] = (hidden_scene, (_fps,), {}, {})
 for _fps in (30, 60, 240):
     CASES[f"drop test, {_fps} fps"] = ("drop", (_fps,), {}, {})

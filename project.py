@@ -16,7 +16,7 @@ import numpy as np
 import tracker as tr
 import video as vid
 
-FORMAT = 1
+FORMAT = 2  # 2: how much the picture changed at each blob is stored too
 CLASSES = {c.__name__: c for c in (vid.Video, tr.Geometry, tr.SizeCheck, tr.Drop)}
 MOST_BYTES = 2 << 30  # unpacked
 
@@ -183,4 +183,4 @@ def check(state):
             _require(k not in own or _number(own[k], 1, v.frames), k)
         if "detections" in own:
             _require(len(own["detections"]) == v.frames and own["detect_key"][0] == own["file_id"]
-                     and all(b.ndim == 2 and b.shape[1] == 9 for b in own["detections"]), "the tracking")
+                     and all(b.ndim == 2 and b.shape[1] in (9, tr.COLUMNS) for b in own["detections"]), "the tracking")

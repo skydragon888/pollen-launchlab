@@ -33,8 +33,19 @@ SIZE_SLACK = 0.08        # and is itself only known this well, or worse if the b
 STRETCH = 1.6            # an early window with too few points may grow to this many times its length
 MOST_ERROR = 0.5         # with a larger relative speed error than this, no speed is shown
 
-# Blob columns
-X, Y, AREA, MINOR, MAJOR, EDGE, SOLIDITY, FILL, DIAM = range(9)
+NOT_A_BALL = "Doesn't Move Like a Ball"
+FLAT, CURVED = "gravity does not curve its path downward", "its path curves far more than gravity allows"
+WRONG_SETTINGS = "Gravity looks wrong in every shot, so check the frame rate and the calibration"
+UNSURE = "Too few points to tell whether it flies like a ball"
+MIN_CHANGE = 20          # a real ball changes the picture (0 to 255) by 75 or more where it appears, a flash by 0 to 25
+BRIEF = 5                # frames. A flash lasts no longer than this at one spot
+G_RANGE = (8.0, 80.0)    # ft/s^2. Wide, because balls that fly toward or away from the camera read 13 to 57 in real videos
+ENOUGH = 6               # with fewer points than this, a flight is never rejected for how it moves
+
+# Blob columns. CHANGE is NaN if not measured: in the first frame, for a blob that stays in place or
+# has the wrong shape, and in projects saved before it existed.
+X, Y, AREA, MINOR, MAJOR, EDGE, SOLIDITY, FILL, DIAM, CHANGE = range(10)
+COLUMNS = 10
 
 
 # ------------------------------------------------------------------ geometry
@@ -190,8 +201,8 @@ def find_blobs(frame, raw, solid, min_area=12, limit=40) -> np.ndarray:
         if not edge and major < SHARP * minor and area >= 40:
             diam = _true_diameter(frame[y0:y1, x0:x1].astype(float), raw[y0:y1, x0:x1], comp)
         rows.append((*centers[i], area, minor, major, edge, area / max(1, (hull > 0).sum()),
-                     area / (np.pi / 4 * minor * major), diam))
-    return np.array(rows, float).reshape(-1, 9)
+                     area / (np.pi / 4 * minor * major), diam, np.nan))
+    return np.array(rows, float).reshape(-1, COLUMNS)
 
 
 def detect(frame, lower, upper, kernel, roi=None):
@@ -205,13 +216,48 @@ def detect(frame, lower, upper, kernel, roi=None):
     return raw, solid, blobs
 
 
+def _change(frame, before, blob, light) -> float:
+    """How much the picture changed under a blob since the frame before, apart from a change of the light.
+
+    `light` is how much brighter each color of the whole frame became. Light can also change in one part of the
+    picture only, so the blob's surroundings are tried as well, and the smallest change counts.
+    """
+    r = max(2.0, 0.45 * blob[MINOR])
+    x0, y0 = (max(0, int(v - 3 * r)) for v in blob[:2])
+    x1, y1 = (int(v + 3 * r) + 2 for v in blob[:2])
+    now, was = frame[y0:y1, x0:x1].astype(float), before[y0:y1, x0:x1].astype(float)
+    yy, xx = np.mgrid[y0:y0 + now.shape[0], x0:x0 + now.shape[1]]
+    away = np.hypot(xx - blob[X], yy - blob[Y])
+    inside, around = away < r, away > 2 * r
+    if not inside.any():
+        return np.nan
+    gains = [np.ones(3), light]
+    if around.any():
+        gains.append(np.clip((np.median(now[around], 0) + 1) / (np.median(was[around], 0) + 1), 0.25, 4))
+    return min(float(np.percentile(np.abs(now[inside] - np.minimum(was[inside] * g, 255)).max(1), 80)) for g in gains)
+
+
+def _add_changes(blobs, last, frame, before):
+    """Fill in CHANGE for blobs that could be a ball and were not at the same spot in the frame before."""
+    shaped = (blobs[:, SOLIDITY] > 0.8) & (blobs[:, FILL] > 0.8) | (blobs[:, EDGE] > 0)
+    if len(last):
+        shaped &= np.hypot(*(blobs[:, None, :2] - last[None, :, :2]).transpose(2, 0, 1)).min(1) > 1
+    if shaped.any():
+        light = np.clip((np.median(frame[::16, ::16], (0, 1)) + 1) / (np.median(before[::16, ::16], (0, 1)) + 1), 0.25, 4)
+        blobs[shaped, CHANGE] = [_change(frame, before, b, light) for b in blobs[shaped]]
+
+
 def detect_video(path, lower, upper, kernel, roi=None, progress=None, stills=None) -> list[np.ndarray]:
     """Blobs of every frame. `stills` is a vid.Stills that samples the background."""
-    out = []
+    out, before = [], None
     for frame in vid.iter_frames(path):
         if stills is not None:
             stills.offer(len(out), frame)
-        out.append(detect(frame, lower, upper, kernel, roi)[2])
+        blobs = detect(frame, lower, upper, kernel, roi)[2]
+        if before is not None and len(blobs):
+            _add_changes(blobs, out[-1], frame, before)
+        out.append(blobs)
+        before = frame.copy()
         if progress and len(out) % 20 == 0:
             progress(len(out))
     return out
@@ -228,6 +274,59 @@ def ball_like(blobs, ball_px, size_range=(0.6, 1.6)) -> np.ndarray:
     minor, major, edge = blobs[:, MINOR], blobs[:, MAJOR], blobs[:, EDGE] > 0
     small = (minor >= size_range[0] * ball_px) & (blobs[:, SOLIDITY] > 0.8) & (blobs[:, FILL] > 0.8)
     return blobs[(minor <= size_range[1] * ball_px) & (major <= 8 * ball_px) & (small | edge)]
+
+
+def without_flashes(detections, t, geom) -> list[np.ndarray]:
+    """The detections without things that only seem to appear, because the light changed.
+
+    A color close to the ball's can cross the limit for a few frames while the picture hardly changes. And a
+    reflection can blink on and off at one spot. Blobs that stay in place from frame to frame form a stay, which is
+    judged as a whole, so a ball that waits and is then launched is not affected. Blobs that sit still get a CHANGE of 0.
+    """
+    detections = [b if b.shape[1] == COLUMNS else np.column_stack([b, np.full((len(b), COLUMNS - b.shape[1]), np.nan)])
+                  for b in detections]
+    stays, last = [], []   # a stay: [x, y, first frame, its change, ball size, [(frame, row), ...]]
+    for f, blobs in enumerate(detections):
+        now, sizes = [], BALL_IN * geom.ppi_at(blobs[:, :2])
+        for j, b in enumerate(blobs):
+            same = min(last, key=lambda s: np.hypot(s[0] - b[X], s[1] - b[Y]), default=None)
+            if same is None or not np.hypot(same[0] - b[X], same[1] - b[Y]) <= 0.3 * sizes[j]:
+                same = [b[X], b[Y], f, b[CHANGE], sizes[j], []]
+                stays.append(same)
+            same[:2] = b[X], b[Y]
+            same[5].append((f, j))
+            now.append(same)
+        last = now
+    # Something that stays longer does not move, or comes into view slowly, which the later checks handle.
+    brief = [s for s in stays if len(s[5]) <= BRIEF]
+    gone = [s for s in brief if s[3] < MIN_CHANGE] + _blinking([s for s in brief if s[3] >= MIN_CHANGE], t)
+    drop = {}
+    for s in gone:
+        for f, j in s[5]:
+            drop.setdefault(f, []).append(j)
+    out = [b.copy() for b in detections]
+    for s in stays:
+        if len(s[5]) > 1:
+            for f, j in s[5]:
+                out[f][j, CHANGE] = 0  # it sits still, whatever it is, so _pairs must not use it
+    return [np.delete(b, drop[f], 0) if f in drop else b for f, b in enumerate(out)]
+
+
+def _blinking(short, t) -> list:
+    """Short stays at a spot where something appears at least 4 times within half a second.
+
+    A launcher can put balls through the same spot too, but not that fast.
+    """
+    if len(short) < 4:
+        return []
+    at, when = np.array([s[:2] for s in short]), t[np.minimum([s[2] for s in short], len(t) - 1)]
+    out = []
+    for i, s in enumerate(short):
+        near = np.sort(when[np.hypot(*(at - at[i]).T) <= 0.25 * s[4]])
+        first = np.searchsorted(near, when[i])
+        if any(k >= 0 and k + 3 < len(near) and near[k + 3] - near[k] <= 0.5 for k in range(first - 3, first + 1)):
+            out.append(s)
+    return out
 
 
 # ------------------------------------------------------------------ tracking
@@ -276,6 +375,7 @@ def link_tracks(detections, t, geom, size_range=(0.6, 1.6), bounds=None, apart=f
         geom = Geometry(float(geom))
     step = float(np.median(np.diff(t)))
     max_gap = max(MAX_GAP_S, 3.5 * step)
+    detections = without_flashes(detections, t, geom)
     active, done, loose = [], [], []  # loose: unassigned (frame, blob)
     passed = []                       # detections that never became part of a track
     for f in range(min(len(detections), len(t))):
@@ -330,9 +430,11 @@ def link_tracks(detections, t, geom, size_range=(0.6, 1.6), bounds=None, apart=f
 def _pairs(loose, t, geom) -> list[Track]:
     """Tracks for balls seen only twice, from the detections no track used.
 
-    Both sightings must be in neighbouring frames, look alike and be a plausible
-    distance apart, so that specks of noise do not turn into shots.
+    Both sightings must be in neighbouring frames, look alike, not sit still and be a plausible
+    distance apart, so that specks of noise do not turn into shots. Wood or skin often stays close to the ball's
+    color, and only its shape flickers between ball-like and not.
     """
+    loose = [(f, b) for f, b in loose if not b[CHANGE] < MIN_CHANGE]
     options = []
     for i, (f, a) in enumerate(loose):
         for j, (g, b) in enumerate(loose):
@@ -661,6 +763,8 @@ class Shot:
     extended: float = 0.0    # seconds the early window was lengthened to reach enough points
     blur: float = 1.0        # typical length to width ratio of the ball in the early window
     size_in: float = BALL_IN  # typical apparent width of the ball in the early window
+    ramp: bool = False       # its speed changed suddenly without a change of direction
+    unsure: str = ""         # why its motion cannot show that it is a ball
     rough: bool = False      # few points that jitter could change a lot, so other checks decide if it is a shot
 
     @property
@@ -705,6 +809,8 @@ class Shot:
             level = NEEDS_REVIEW
             problems = ({"still": "It hardly moved"} if still else
                         {"error": "The likely error is more than half of the speed", **problems})
+        if self.unsure and not self.added:
+            level, problems = NEEDS_REVIEW, {"motion": self.unsure, **problems}
         if self.extended:
             notes["extended"] = f"Early window extended by {self.extended:.2f} s to use {self.n_early} points"
         if self.size_off and "size" not in problems:
@@ -874,7 +980,7 @@ def fit_track(track, t_all, geom: Geometry, window=0.15, release_frame=None, del
     if geom.homography and np.median(geom.outside(blobs[:n_early, :2])) > 1:
         warnings.append("Measured far outside the calibration rectangle, where the angled view is less accurate")
     return Shot(track, frames, blobs[:, :2], t, xy, blobs, early, n_early, drag, warnings, origin, travel,
-                extended=max(extended, 0.0), blur=blur, size_in=width, rough=rough)
+                extended=max(extended, 0.0), blur=blur, size_in=width, rough=rough, ramp=bool(note))
 
 
 def fit_added(shot, track, t_all, geom, window=0.15, release_frame=None, deleted=frozenset()) -> Shot | None:
@@ -922,6 +1028,73 @@ def fit_added(shot, track, t_all, geom, window=0.15, release_frame=None, deleted
     return min([*found, few], key=rough)
 
 
+# --------------------------------------------------------- does it fly like a ball?
+def _gravity(t, xy, jitter_ft) -> tuple[float, float]:
+    """(lowest, highest) likely downward acceleration in ft/s^2, for no drag up to high drag."""
+    t = t - t[0]
+    A = np.column_stack([t * t / 2, t, np.ones(len(t))])
+    inverse, found = np.linalg.pinv(A), []
+    plain = inverse @ xy
+    v = np.outer(t, plain[0]) + plain[1]
+    for k in (0, NOMINAL_K, MOST_K):
+        path = -k * np.hypot(*v.T)[:, None] * v
+        for _ in range(2):  # from the acceleration by drag to the path that it adds
+            path = np.vstack([[0, 0], np.cumsum((path[1:] + path[:-1]) / 2 * np.diff(t)[:, None], 0)])
+        c = inverse @ (xy - path)
+        # The scatter of a few points says little, so the expected error counts as 8 more values.
+        sigma = np.sqrt((8 * jitter_ft ** 2 + ((xy - path - A @ c) ** 2).sum()) / (2 * len(t) + 2))
+        error = 2 * sigma * np.linalg.norm(inverse[0])
+        found += [-c[0, 1] - error, -c[0, 1] + error]
+    return min(found), max(found)
+
+
+def _jumps(track, t, geom) -> str | None:
+    """What makes a track too jumpy for a ball, or None. A bounce or a moment behind something is allowed."""
+    blobs = np.array(track.blobs)
+    ok = blobs[:, EDGE] == 0
+    blobs, tt = blobs[ok], t[np.array(track.frames)[ok]]
+    if len(blobs) < ENOUGH:
+        return None
+    ppi = geom.ppi_at(blobs[:, :2])
+    size = np.abs(np.diff(np.log(blobs[:, MINOR] / ppi)))
+    if (size > np.log(1.5)).sum() >= max(3, 0.3 * len(size)):
+        return "its size jumps"
+    xy, ball = geom.to_ft(blobs[:, :2]), BALL_IN / 12
+    a, b = np.diff(tt)[:-1], np.diff(tt)[1:]
+    between = (xy[:-2] * b[:, None] + xy[2:] * a[:, None]) / (a + b)[:, None] + np.column_stack([0 * a, G / 2 * a * b])
+    miss = np.hypot(*(xy[1:-1] - between).T)
+    step = np.hypot(*np.diff(xy, axis=0).T)
+    if (miss > 0.3 * ball + 0.15 * np.maximum(step[:-1], step[1:])).sum() >= max(3, 0.3 * len(miss)):
+        return "its path is not smooth"
+    return None
+
+
+def flies_like_a_ball(track, shot, t, geom) -> tuple[bool | None, str]:
+    """(True, False, or None if there are too few points to tell; why not).
+
+    The curve must be impossible for gravity both in the early window and over the whole flight, because each can be
+    off for a real ball: one by its few points, the other by a flight toward or away from the camera.
+    """
+    jumps = _jumps(track, t, geom)
+    if jumps:
+        return False, jumps
+    if shot is None or len(shot.t) < MIN_POINTS:
+        return None, ""
+    jitter = _looks(shot.blobs, geom.ppi_at(shot.px))[2]
+    ranges = [_gravity(shot.t[:n], shot.xy[:n], jitter) for n in sorted({max(shot.n_early, MIN_POINTS), len(shot.t)})]
+    low, high = G_RANGE
+    if any(low <= (a + b) / 2 <= high and b - a < 2 * G for a, b in ranges):
+        return True, ""
+    if len(shot.t) >= ENOUGH:
+        if shot.ramp:  # the clip's speed changes, which bends the curve of a real ball
+            return None, ""
+        if all(b < low for a, b in ranges):
+            return False, FLAT
+        if all(a > high for a, b in ranges):
+            return False, CURVED
+    return None, ""
+
+
 @dataclass
 class Rejected:
     """A track that is not counted, and why. `shot` is None if it cannot be measured."""
@@ -954,6 +1127,14 @@ def starts_in(zone, track, shot, t) -> bool:
         return True
     v = track.velocity(t, at_end=False) * float(np.median(np.diff(t)))
     return any(inside(track.blobs[0][:2] - v * s) for s in np.linspace(0, 1, 9))
+
+
+def _pieces(track) -> list[Track]:
+    """The parts of a track between its joins and its longer gaps."""
+    joined = {a for a, _ in track.joins}
+    ends = [i + 1 for i, (a, b) in enumerate(zip(track.frames, track.frames[1:])) if a in joined or b - a > 3]
+    return [replace(track, frames=track.frames[i:j], blobs=track.blobs[i:j], joins=[])
+            for i, j in zip([0, *ends], [*ends, len(track.frames)])]
 
 
 def _near_another(k, tracks, t, geom) -> bool:
@@ -996,7 +1177,7 @@ def sort_tracks(tracks, t, geom, window=0.15, edits=None, min_travel_in=12.0, mi
     fits = {} if fits is None else fits
 
     def once(k, by_user, *edit):
-        name = k.key, by_user, *edit
+        name = k.key, len(k.frames), by_user, *edit  # a piece has the same key as the whole
         if name not in fits:
             fits[name] = (fit_added(once(k, False, *edit), k, t, geom, window, *edit) if by_user else
                           fit_track(k, t, geom, window, *edit, 0, 0))
@@ -1011,7 +1192,7 @@ def sort_tracks(tracks, t, geom, window=0.15, edits=None, min_travel_in=12.0, mi
         return None
 
     def judge(k, e):
-        """(shot or None, reason to reject it or None, its uncertain measurement or None, inches moved, rough ft/s)."""
+        """(shot or None, reason to reject it or None, its uncertain measurement or None, inches moved, rough ft/s, whether it flies like a ball)."""
         moved = _moved(k, geom)
         speed, straight = _rough_motion(k, t, geom)
         # A ball seen in only a few frames has a short path because of that.
@@ -1038,16 +1219,31 @@ def sort_tracks(tracks, t, geom, window=0.15, edits=None, min_travel_in=12.0, mi
             reason = f"Traveled only {shot.travel_in:.0f} in (minimum {min_travel_in:g})"
         elif shot.early.speed < min_speed:
             reason = f"Too slow: {shot.early.speed:.1f} ft/s (minimum {min_speed:g})"
-        return shot, reason, rough, moved, speed
+        flies = None
+        if not reason:
+            flies, why = flies_like_a_ball(k, shot or rough, t, geom)
+            if flies is False:
+                reason = f"{NOT_A_BALL}: {why}"
+        return shot, reason, rough, moved, speed, flies
 
     shots, rejected = [], []
+    judged = {k.key: judge(k, (edits or {}).get(k.key, {})) for k in tracks}
+    failed = {k.key for k in tracks if (judged[k.key][1] or "").startswith(NOT_A_BALL) and len(_pieces(k)) > 1}
+    if failed:  # a real ball may have been joined to a reflection, so each piece is judged by itself
+        tracks = [p for k in tracks for p in (_pieces(k) if k.key in failed else [k])]
+        judged |= {k.key: judge(k, (edits or {}).get(k.key, {})) for k in tracks if k.key in failed or k.key not in judged}
+    # With a wrong frame rate or scale, gravity looks wrong for every real ball. That must not reject them all.
+    wrong = [k for k, j in judged.items() if j[1] in (f"{NOT_A_BALL}: {FLAT}", f"{NOT_A_BALL}: {CURVED}")]
+    settings = len(wrong) > 1 and not any(j[5] for j in judged.values())
     for k in tracks:
         e = (edits or {}).get(k.key, {})
-        shot, reason, rough, moved, speed = judge(k, e)
+        shot, reason, rough, moved, speed, flies = judged[k.key]
+        if settings and k.key in wrong:
+            reason = flies = None
         if e and not reason and k.key in added:  # an edit does not turn an added shot into a normal one
             plain = judge(k, {})
             if plain[1]:
-                shot, reason, rough, moved, speed = plain
+                shot, reason, rough, moved, speed, flies = plain
         was = Rejected(k, reason, shot, shot.travel_in if shot else moved, shot.early.speed if shot else speed) if reason else None
         if was and k.key not in added:
             rejected.append(was)
@@ -1064,6 +1260,8 @@ def sort_tracks(tracks, t, geom, window=0.15, edits=None, min_travel_in=12.0, mi
                               "speed or angle")
         if was:
             shot = replace(shot, added=True, was=was)
+        elif flies is None and shot.early:
+            shot = replace(shot, unsure=WRONG_SETTINGS if settings and k.key in wrong else UNSURE)
         shots.append(shot)
     return sorted(shots, key=lambda s: s.frames[0]), sorted(rejected, key=lambda r: r.track.frames[0])
 
