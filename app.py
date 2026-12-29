@@ -31,7 +31,7 @@ import tracker as tr
 import video as vid
 from canvas import canvas, jpeg, start_download
 
-VERSION = "2.5"
+VERSION = "2.6"
 FOLDER = Path(__file__).resolve().parent
 # Page colors live in .streamlit/config.toml, for the light and the dark theme. Chart colors must be
 # readable on both, so neutral ones are see-through and text takes the theme's own color.
@@ -44,7 +44,7 @@ VIDEO_TYPES = ["mov", "mp4", "m4v", "avi", "mkv"]
 LIMITS = dataclasses.asdict(tr.Limits())
 DEFAULTS = {**LIMITS, "h": (20, 40), "s": (90, 255), "v": (90, 255), "kernel": 9, "size": (0.6, 1.6), "inches": 36.0,
             "window": 0.15, "fps_custom": 59.94, "timing": "auto", "method": "Side View", "cal_tool": "Set Distance",
-            "rect_w": 36.0, "rect_h": 24.0, "use_zone": False, "n_launched": None, "min_travel": 12.0,
+            "rect_w": 36.0, "rect_h": 24.0, "ruler_ok": False, "rectangle_ok": False, "use_zone": True, "n_launched": None, "min_travel": 12.0,
             "min_speed": 8.0, "model": "early", "include_low": True, "color_tool": "Pick Color",
             "points": [], "vertical": [], "corners": [], "cal_ref": None, "cal_size": None, "undo": {}, "redo": {},
             "roi": None, "zone": None, "edits": {}, "split": frozenset(), "added": [], "added_undo": [], "excluded": [],
@@ -59,7 +59,7 @@ OWN = ("video", "file_id", "video_name", "owned", "detections", "detect_key", "s
 EXTRA = ("use_zone", "n_launched", "min_travel", "min_speed", "model", "include_low", "window", "color_tool", "drop_result", *LIMITS)
 NOT_SAVED = ("owned", "clip", "open_error", "offered", "pick_key")  # these never go in a project file
 # Both modes use the same copy of these, unless a mode is set to use separate settings.
-CALIBRATION = ("points", "vertical", "corners", "cal_ref", "cal_size", "undo", "redo")
+CALIBRATION = ("points", "vertical", "corners", "cal_ref", "cal_size", "undo", "redo", "ruler_ok", "rectangle_ok")
 SHARED = CALIBRATION + ("fps_choice", "fps_custom", "method", "cal_tool", "inches", "rect_w", "rect_h", "h", "s", "v",
                         "kernel", "size")
 STEPS = {LAUNCH: ["Video", "Calibration", "Ball Color", "Find Shots", "Results", "Review and Correct"],
@@ -71,10 +71,11 @@ WAITING = {2: "Open a video first. Then you will set the scale here.",
            6: "Nothing to review yet. Once shots are found, you can check and correct each one here."}
 STATUS = {"done": "✓ Done", "current": "Current", "todo": "Not ready yet"}
 # Tags of shots, and their colors: the green of "Done", the yellow of "Current" and the red of errors.
-TAGS = {"Added Back": "green", "Excluded": "red", tr.LOW: "yellow", tr.NEEDS_REVIEW: "yellow"}
+LEVELS = {tr.GOOD: "green", tr.FAIR: "gray", tr.LOW: "yellow", tr.NEEDS_REVIEW: "yellow"}
+CHANGES = {"Added Back": "outline", "Excluded": "red"}
 YELLOW_BACK = {"light": "#FFE9A8", "dark": "#5C4A12"}
-
-
+CHIP = {"light": "#EAE5DA", "dark": "#40392D"}
+PAPER = {"light": "#FFFFFF", "dark": "#242019"}
 
 def theme_color(name):
     """A color from .streamlit/config.toml, for CSS: the light and the dark one."""
@@ -84,7 +85,7 @@ def theme_color(name):
 CSS = """<style>
 .stApp {--done-back: DONE_BACK; --done-text: DONE_TEXT; --bad-back: BAD_BACK; --bad-text: BAD_TEXT;
         --ink: light-dark(#2A251D, #F1EBDD); --muted: light-dark(#6B6458, #B8AF9D); --quiet: light-dark(#F3EFE6, #332D23);
-        --chip: light-dark(#EAE5DA, #40392D); --chosen: YELLOW_BACK; --dark: #2A251D}
+        --chip: light-dark(CHIP_LIGHT, CHIP_DARK); --chosen: YELLOW_BACK; --dark: #2A251D; --card: light-dark(#fff, #242019)}
 [data-testid="stMainBlockContainer"] {max-width: 1280px; padding-top: 4.2rem}
 [class*="st-key-card_"] {background: light-dark(#fff, #242019); box-shadow: 0 1px 3px rgba(60, 45, 10, .06); padding: 1.3rem 1.5rem}
 .brand h1 {font-size: 2.5rem; padding: 0; margin: 0; line-height: 1.15}
@@ -103,6 +104,16 @@ CSS = """<style>
 TAG_CSS
 .field {font-size: .875rem}
 .tagged {display: flex; flex-wrap: wrap; align-items: center; gap: .35rem} .tagged b {font-size: 1.05rem; margin-right: .2rem}
+.why {position: relative; display: inline-flex; cursor: help; border-radius: 1rem} .why:focus-visible {outline: 2px solid #F2B400; outline-offset: 1px}
+.why .tip {display: none; position: absolute; left: 0; top: calc(100% + .35rem); z-index: 20; width: max-content; max-width: 22rem; padding: .5rem .7rem;
+        border-radius: .5rem; font-size: .87rem; line-height: 1.45; color: var(--ink); background: var(--card); border: 1px solid var(--muted);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, .3)}
+.why:is(:hover, :focus) .tip {display: block}
+[data-testid="stHtml"]:has(.why), [data-testid="stElementContainer"]:has(.why) {overflow: visible; position: relative; z-index: 5}
+/* The ruler pictures. */
+.where {display: flex; flex-wrap: wrap; gap: .5rem .8rem; margin: 0} .where figure {flex: 1 1 9rem; max-width: 15rem; margin: 0; text-align: center}
+.where img {width: 100%; display: block; border-radius: .5rem} .where figcaption {font-size: .85rem; line-height: 1.35; margin-top: .3rem}
+.where b {display: block} .where .yes b {color: var(--done-text)} .where .no b {color: var(--bad-text)}
 .strip {display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; margin: .2rem 0 .4rem}
 .strip span.item {display: flex; align-items: center; gap: .45rem; font-size: .92rem; color: var(--muted)}
 .strip .badge {width: 1.5rem; height: 1.5rem; font-size: .8rem}
@@ -194,6 +205,7 @@ for _name, _color in (("DONE_BACK", "greenBackgroundColor"), ("DONE_TEXT", "gree
                       ("BAD_BACK", "redBackgroundColor"), ("BAD_TEXT", "redTextColor")):
     CSS = CSS.replace(_name, theme_color(_color))
 CSS = CSS.replace("YELLOW_BACK", f"light-dark({YELLOW_BACK['light']}, {YELLOW_BACK['dark']})").replace("TAG_CSS", review.TAG_CSS)
+CSS = CSS.replace("CHIP_LIGHT", CHIP["light"]).replace("CHIP_DARK", CHIP["dark"])
 
 
 def help_link():
@@ -330,9 +342,9 @@ def size_details(check, next_step, was=None):
         st.success(f"**Looks Good.** {how}")
         return
     big = check.error > 0
-    causes = (["The rectangle is closer to or farther from the camera than the ball's path.",
+    causes = (["The rectangle was in the wrong place: closer to or farther from the camera than the ball's path.",
                "The width or height you entered is wrong, or a corner is off."] if ss.method == "Angled View" else
-              [f"The object you clicked is {'farther from' if big else 'closer to'} the camera than the ball's path.",
+              [f"The ruler was in the wrong place: {'farther from' if big else 'closer to'} the camera than the ball's path.",
                f"The real distance you entered is too {'large' if big else 'small'}, or a point is off."])
     causes.append("Step 3 picks up " + ("more than the ball. Narrow the color sliders." if big else
                                         "only part of the ball. Widen the color sliders."))
@@ -606,7 +618,7 @@ def settings_json(s):
                        "corners": s["corners"], "rectangle_in": [s["rect_w"], s["rect_h"]], "launch_zone": s["zone"],
                        "use_launch_zone": s["use_zone"], "camera_reference": picture,
                        "distance_points": s["points"], "distance_in": s["inches"], "vertical_points": s["vertical"],
-                       "roi": s["roi"], "hue": s["h"], "saturation": s["s"], "value": s["v"], "closing": s["kernel"],
+                       "reference_in_line": s[in_line_key(s)], "roi": s["roi"], "hue": s["h"], "saturation": s["s"], "value": s["v"], "closing": s["kernel"],
                        "size_range": s["size"], "window_s": s["window"]}, indent=2)
 
 
@@ -654,6 +666,7 @@ def apply_settings(raw, video):
                 new[key] = [(float(_num(x, 0, w)), float(_num(y, 0, h))) for x, y in d.get(name, [])][:most]
             new["roi"], new["zone"] = _box(d["roi"], w, h), _box(d.get("launch_zone"), w, h)
             new["use_zone"] = bool(d.get("use_launch_zone")) and new["zone"] is not None
+            new[in_line_key(new)] = d.get("reference_in_line") is True
             new.update(cal_ref=None, undo={}, redo={}, carried=False, cal_size=(w, h))
             if d.get("camera_reference"):
                 data = np.frombuffer(base64.b64decode(d["camera_reference"]), np.uint8)
@@ -776,9 +789,22 @@ def grades_of(shots, s):
 
 
 def tags_of(shot, excluded, grade):
-    """(text, color) of each tag that a shot needs. Normal shots have none."""
-    texts = ["Added Back"] * shot.added + ["Excluded"] * (shot.key in excluded) + [grade.level] * (grade.level in TAGS)
-    return [(t, TAGS[t]) for t in texts]
+    """(text, color) of each tag of a shot. The confidence level is always the first."""
+    changes = ["Added Back"] * shot.added + ["Excluded"] * (shot.key in excluded)
+    return [(grade.level, LEVELS[grade.level])] + [(t, CHANGES[t]) for t in changes]
+
+
+def reason_of(shot, grade):
+    """Why a shot is not Good, or ""."""
+    if grade.level == tr.GOOD:
+        return ""
+    return "; ".join(grade.problems.values()) or shot.note
+
+
+def spread(values, unit):
+    """The standard deviation of some shots, with its percent of the average."""
+    amount, percent = tr.spread_text(values.std(ddof=1), values.mean(), len(values), unit)
+    return amount if len(values) < 2 else f"{amount} ({percent})"
 
 
 def with_error(value, error, unit=""):
@@ -809,8 +835,8 @@ def shared_problems(shots, grades, capture_fps, window):
             wide = np.median([s.size_in for s, _ in hit])
             near = wide > tr.BALL_IN
             text = (f"**The ball looks {wide:.1f} in wide instead of {tr.BALL_IN} in {who}**, so speeds may read about "
-                    f"{abs(wide / tr.BALL_IN / tr.LOOKS - 1):.0%} too {'high' if near else 'low'}. Most likely the distance in step 2 was "
-                    f"measured {'farther from' if near else 'closer to'} the camera than the balls fly, so measure it where they fly."
+                    f"{abs(wide / tr.BALL_IN / tr.LOOKS - 1):.0%} too {'high' if near else 'low'}. Most likely the ruler (or other object) in "
+                    f"step 2 was in the wrong place: {'farther from' if near else 'closer to'} the camera than the balls fly. Hold it where they fly."
                     + ("" if near else " A mask in step 3 that cuts off the ball's edge can also cause this."))
         elif kind == "differ":
             up = sum(s.differ > 0 for s, _ in hit)
@@ -842,14 +868,14 @@ def shot_table(shots, grades, excluded, include_low, model, hide=()):
         "Tracked frames": [len(s.t) for s in shots],
         "Fit error (in)": [f.rms_in if f else np.nan for f in fits],
         "First clear frame": [int(s.frames[0]) + 1 for s in shots],
-        "Joined": ["Check" if s.joins else "" for s in shots],
+        "Joined": ["Check" if s.joins else "Seen again" if s.came_back else "" for s in shots],
         "Fit": ["" if s.early is None else MODELS["drag" if model == "drag" and s.drag else "early"] for s in shots],
         "Warnings": [(words(g.problems) or "See the message above about several shots") if g.level == tr.LOW else
                      s.note or ("; ".join(g.problems.values()) if g.level == tr.NEEDS_REVIEW else "")
                      for s, g in zip(shots, grades)],
         "Notes": ["; ".join(filter(None, ["Added back by you" if s.added else "", words(g.problems) if g.level == tr.FAIR else "",
                                           words(g.notes)])) for s, g in zip(shots, grades)],
-        "Tags": [", ".join(t for t, _ in tags_of(s, excluded, g)) for s, g in zip(shots, grades)],
+        "Tags": [", ".join(t for t, _ in tags_of(s, excluded, g)[1:]) for s, g in zip(shots, grades)],
     })
 
 
@@ -859,6 +885,19 @@ def count_problem(want, count):
     return (f"**You launched {want} ball{'' if want == 1 else 's'}, but {count} {'is' if count == 1 else 'are'} counted.** "
             + ("Look in the Rejected tab for missed shots, and check that no two shots were joined into one." if count < want else
                "Look for bounces or stray balls counted as shots, and exclude them in step 6. A launch zone can prevent this."))
+
+
+def in_line_key(s):
+    return "rectangle_ok" if s["method"] == "Angled View" else "ruler_ok"
+
+
+def place_problem(s):
+    """A warning if the user has not confirmed where the ruler or the rectangle was."""
+    if s[in_line_key(s)]:
+        return None
+    thing = "rectangle" if s["method"] == "Angled View" else "ruler"
+    return (f"**The {thing}'s place is not confirmed.** If it was closer to the camera than the ball's path, or farther away, all speeds "
+            f"are wrong. If it was in line, check the box in step 4.")
 
 
 def camera_problem(ref, stills, ppi):
@@ -911,13 +950,13 @@ def report_launch(s, geom, capture_fps):
             "speed": None if shot.early is None else row["Exit speed (ft/s)"], "points": row["Tracked frames"],
             "angle_err": row["± Angle (°)"], "speed_err": row["± Speed (ft/s)"],
             "error": None if shot.early is None else row["Fit error (in)"], "frame": row["First clear frame"],
-            "notes": "; ".join((["Excluded by you"] if out else []) + (["Joined from pieces, check"] if row["Joined"] else [])
+            "notes": "; ".join((["Excluded by you"] if out else []) + (["Joined from pieces, check"] if shot.joins else [])
                                + [row[k] for k in ("Warnings", "Notes") if row[k]]),
             "curve": shot.curve(s["model"]), "path": shot.xy})
     count = sum(k.key not in s["excluded"] for k in shots)
     now = (s["file_id"], *zip(s["h"], s["s"], s["v"]), s["kernel"], s["roi"])
     stills = s.get("stills")
-    notes = [count_problem(s["n_launched"], count),
+    notes = [count_problem(s["n_launched"], count), place_problem(s),
              camera_problem(s["cal_ref"], stills, geom.ppi) if s["cal_ref"] is not None and stills is not None else None,
              "The color or region settings changed after tracking. Track again to update these results." if now != key else None,
              *timing.warnings, *shared.values()]
@@ -937,6 +976,7 @@ def report_setup(s, geom, capture_fps):
     box = lambda b: "None" if not b else f"{b[0] * full:.0f}, {b[1] * full:.0f} to {b[2] * full:.0f}, {b[3] * full:.0f} px"
     rows = [("Method", s["method"]),
             ("Reference", f"Rectangle, {s['rect_w']:g} × {s['rect_h']:g} in" if angled else f"Two points, {s['inches']:g} in apart"),
+            ("In Line With the Path", "Confirmed" if s[in_line_key(s)] else "Not confirmed"),
             ("Scale", f"{geom.ppi * full:.2f} pixels per inch" + (" at the rectangle's center" if angled else "")),
             ("Camera Tilt", "Included in the rectangle" if angled else f"{abs(geom.tilt):.1f}°, corrected" if geom.tilt else "Not set"),
             ("Capture Rate", f"{capture_fps:g} fps"), ("Video", video_facts(video))]
@@ -1471,11 +1511,61 @@ def size_next_step(geom):
     return "Fix the calibration in step 2"
 
 
+def place_pictures(angled):
+    """The camera, the ball's path and the ruler (or rectangle) from above: once right, and twice wrong."""
+    theme = st.context.theme.type or "light"
+    color = lambda name: st.get_option(f"theme.{theme}.{name}")
+    ink, muted = ("#2A251D", "#6B6458") if theme == "light" else ("#F1EBDD", "#B8AF9D")
+    thing = "Rectangle" if angled else "Ruler"
+
+    def one(kind, y, title, words):
+        edge = color(("green" if kind == "yes" else "red") + "TextColor")
+        balls = "".join(f'<circle cx="{x}" cy="50" r="4.5" fill="{POLLEN}" stroke="{AMBER}"/>' for x in (20, 140, 156))
+        height = 6 if angled else 12
+        ticks = "" if angled else "".join(f'<path d="M{x} {y - 6} v5" stroke="{edge}" stroke-width="1.5"/>' for x in range(63, 120, 9))
+        drawing = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 138" width="360" height="276" font-family="system-ui, sans-serif" font-size="11">'
+            f'<rect width="180" height="138" fill="{color("secondaryBackgroundColor")}"/>'
+            f'<path d="{"M46 112 L62 8 L172 8 Z" if angled else "M90 112 L22 8 L158 8 Z"}" fill="{ink}" opacity=".07"/>'
+            f'<path d="M8 50 H172" stroke="{muted}" stroke-width="1.5" stroke-dasharray="5 4"/>'
+            f'<path d="M165 45 L172 50 L165 55" stroke="{muted}" stroke-width="1.5" fill="none"/>{balls}'
+            f'<rect x="54" y="{y - height / 2}" width="72" height="{height}" rx="1.5" fill="{PAPER[theme]}" stroke="{edge}" stroke-width="2"/>{ticks}'
+            f'<g fill="{ink}" transform="{"translate(42 121) rotate(28)" if angled else "translate(90 121)"}"><rect x="-13" y="-7" width="26" height="15" rx="3"/>'
+            f'<rect x="-5" y="-12" width="10" height="7"/></g><g fill="{muted}"><text x="{64 if angled else 110}" y="126">Camera</text>'
+            f'<text x="8" y="{38 if y == 50 else 68}">Ball’s path</text></g></svg>')
+        return (f'<figure class="{kind}"><img alt="{title}: {words}" src="data:image/svg+xml;base64,{base64.b64encode(drawing.encode()).decode()}">'
+                f'<figcaption><b>{title}</b>{words}</figcaption></figure>')
+
+    return ('<div class="where">' + one("yes", 50, "✓ Correct", f"{thing} in line with the path")
+            + one("no", 86, "✗ Wrong", f"{thing} in front of the path") + one("no", 20, "✗ Wrong", f"{thing} behind the path") + "</div>")
+
+
+def place_help(angled):
+    """Where to hold the ruler. Always shown, because it is the most common cause of wrong speeds."""
+    a, b = st.columns([5, 7], gap="medium", vertical_alignment="center")
+    if angled:
+        a.markdown("**Use an upright rectangle of known size, like a board or a door frame, standing where the ball flies.** It must be in "
+                   "line with the ball's path. If it's closer or farther away, your speeds will be wrong.")
+    else:
+        a.markdown("**Use something of known length, like a yardstick, held where the ball flies.** It must be the same distance from the "
+                   "camera as the ball. If it's closer or farther away, your speeds will be wrong.")
+    a.caption(f"**Tip:** Film the {'rectangle' if angled else 'ruler'} for a few seconds at the start of your video, then take it away and "
+              "launch without moving the camera.")
+    b.html(place_pictures(angled))
+    b.caption("Seen from above.")
+
+
+def move_frame(by):
+    """Step the calibration frame forward or back. None goes to the start."""
+    ss.cal_frame = 1 if by is None else min(max(1, ss.get("cal_frame", 1) + by), ss.video.frames)
+
+
 def calibration_card():
     box = st.container(border=True, key="card_2")
     with box:
         head = st.empty()
         head.html(head_html(2, titles[1], "current"))
+        place_help(ss.method == "Angled View")
         img_col, ctl_col = st.columns([5, 2], gap="medium")
         with ctl_col:
             st.segmented_control("Method", ["Side View", "Angled View"], key="method", required=True,
@@ -1484,8 +1574,7 @@ def calibration_card():
             angled = ss.method == "Angled View"
             if angled:
                 n = len(ss.corners)
-                st.write("Click the 4 corners of an upright rectangle that stands **in the ball's flight plane**, such as a "
-                         "door frame or a board.")
+                st.write("Move the slider to a frame that shows the rectangle. Then click its 4 corners.")
                 st.markdown(f"**Next: click the {tr.CORNERS[n].lower()} corner.**" if n < 4 else
                             "All 4 corners are set. Drag a corner to adjust it.")
                 a, b = st.columns(2)
@@ -1500,8 +1589,8 @@ def calibration_card():
                                      help="Set Distance gives the scale and is required. Set Vertical is optional and corrects "
                                           "a tilted camera.")
                 if ss.cal_tool == "Set Distance":
-                    st.write("Click two points a known distance apart, **as far from the camera as the ball's path**. Drag a "
-                             "point to adjust it.")
+                    st.write("Move the slider to a frame that shows the ruler. Then click two points on it, as far apart as you "
+                             "can. Drag a point to adjust it.")
                     st.number_input("Real distance (inches)", 0.1, 1200.0, step=0.5, key="inches",
                                     help="The measured distance between your two points. Doubling it doubles every speed. A "
                                          "longer distance makes click errors matter less.")
@@ -1516,11 +1605,17 @@ def calibration_card():
                 cal_change({k: [] for k in cal_state()})
                 if not (ss.points or ss.vertical or ss.corners):
                     ss.cal_size = None
+                ss[in_line_key(ss)] = False  # what is clicked next may be something else
 
             row.button("Clear", disabled=not any(cal_state().values()), on_click=clear)
         with img_col:
-            cal_frame = st.slider("Frame", 1, video.frames, key="cal_frame",
-                                  help="The frame to click on. Pick one where your reference is sharp and easy to see.")
+            thing, second = "rectangle" if angled else "ruler", max(1, round(video.fps))
+            cal_frame = st.slider(f"Frame That Shows the {thing.title()}", 1, video.frames, key="cal_frame",
+                                  help=f"The frame to click on. Pick one where the {thing} is sharp and easy to see.")
+            steps = st.container(horizontal=True, gap="small", key="frame_steps")
+            for words, by in (("Start of Video", None), ("− 1 Second", -second), ("− 1 Frame", -1), ("+ 1 Frame", 1), ("+ 1 Second", second)):
+                steps.button(words, key=f"step_{words}", on_click=move_frame, args=(by,),
+                             disabled=cal_frame == 1 if (by or -1) < 0 else cal_frame == video.frames)
             plain = frame_or_none(video, cal_frame - 1)
             if plain is None and video.path:
                 return None
@@ -1714,11 +1809,13 @@ with card(4):
         a.number_input("Balls launched (optional)", 1, 500, key="n_launched", placeholder="Not set",
                        help="How many balls you really launched. The app warns you if it counts a different number. It "
                             "never changes the results.")
-        b.toggle("Use a Launch Zone", key="use_zone", help="Counts only shots that start inside a box you draw around the "
-                 "launcher. Turn it on if bounces, throws or passing balls are counted as shots.")
+        b.toggle("Use a Launch Zone (Recommended)", key="use_zone", help="Counts only shots that start inside a box you draw around the "
+                 "launcher, so bounces, throws and balls seen twice are not counted.")
         if ss.use_zone:
             with b:
                 zone_picture()
+        if not (ss.use_zone and ss.zone):
+            b.warning("**No launch zone yet.** Bounces and balls seen twice may be counted as extra shots. You can still continue without one.")
         with st.expander("Advanced Settings"):
             a, b = st.columns(2, gap="medium")
             a.number_input("Minimum travel (inches)", 3.0, 240.0, step=1.0, key="min_travel",
@@ -1728,6 +1825,9 @@ with card(4):
             b.number_input("Minimum exit speed (ft/s)", 0.0, 100.0, step=1.0, key="min_speed",
                            help="Slower balls are rejected. Raise it to ignore rolling or tossed balls. Lower it for very "
                                 "gentle launches.")
+    st.checkbox(f"The {'rectangle' if ss.method == 'Angled View' else 'ruler'} was in line with the ball's path.", key=in_line_key(ss),
+                help="It must have been as far from the camera as the ball, as in the pictures in step 2. You can continue without "
+                     "checking this, but the results will then show a warning.")
     if st.button("Track the Ball" if drop_mode else "Track All Shots", type="primary", disabled=not video.path,
                  help=None if video.path else "Open the video in step 1 first."):
         bar = st.progress(0.0, "Finding balls in every frame…")
@@ -1781,6 +1881,8 @@ if drop_mode:
         a.metric("Early Acceleration", f"{d.g:.1f} ft/s²", border=True)
         b.metric("Difference From 32.2 ft/s²", f"{round(off, 3) + 0.0:+.1%}", border=True)
         c.metric("Fit Error", f"{d.rms_in:.2f} in", border=True)
+        if problem := place_problem(ss):
+            st.warning(problem)
         camera_warning()
         fallen = d.t >= d.release
         if fallen.sum() < tr.FEW_POINTS or d.rms_in > 0.5:
@@ -1942,7 +2044,7 @@ shared = shared_problems(shots, grades, capture_fps, ss.window)
 # 6 ----------------------------------------------------------------- review
 with card(6):
     tags = [tags_of(s, ss.excluded, g) for s, g in zip(shots, grades)]
-    counts = [(sum((t, c) in found for found in tags), t.lower()) for t, c in TAGS.items()]
+    counts = [(sum((t, c) in found for found in tags), t) for t, c in {**LEVELS, **CHANGES}.items()]
     st.markdown(f"**{len(shots)} shot{'' if len(shots) == 1 else 's'}**"
                 + (": " if any(n for n, _ in counts) else "") + ", ".join(f"{n} {t}" for n, t in counts if n))
     a, b = st.columns(2, gap="medium")
@@ -1954,8 +2056,8 @@ with card(6):
     ss.pick_key = keys[pick - 1]
     with a.container(gap=None):
         st.markdown('<span class="field">Shot</span>', unsafe_allow_html=True,
-                    help="The shot to check here. It is also highlighted in the Trajectories tab. Tags mark shots that you changed or "
-                         "that need care. Normal shots have none.")
+                    help="The shot to check here. It is also highlighted in the Trajectories tab. The first tag is its confidence: how "
+                         "accurate the measurement is. Other tags show what you changed.")
         review.shot_picker("shot_picker", "Shot", [{"value": k, "name": f"Shot {n}", "tags": t} for n, (k, t) in enumerate(zip(keys, tags), 1)],
                            keys[pick - 1], lambda k: ss.update(pick_key=k), str(ss.file_id))
     b.multiselect("Excluded shots", keys, key="excluded", format_func=lambda k: f"Shot {keys.index(k) + 1}", filter_mode=None,
@@ -1965,8 +2067,9 @@ with card(6):
     edit = ss.edits.get(shot.key, {})
     deleted = set(edit.get("deleted", ()))
     img_col, ctl_col = st.columns([5, 2], gap="medium")
-    track_frames = [f for f, p in zip(shot.track.frames, shot.track.blobs) if not p[tr.EDGE]]
-    box = crop_box(np.array([p[:2] for p in shot.track.blobs]), first_shape(video))
+    launch = tr.launch_part(shot.track)
+    track_frames = [f for f, p in zip(launch.frames, launch.blobs) if not p[tr.EDGE]]
+    box = crop_box(np.array([p[:2] for p in launch.blobs]), first_shape(video))
     measured, grade = shot.early is not None, grades[pick - 1]
     with ctl_col:
         auto = (measured or shot.added) and st.checkbox("Automatic release", value=edit.get("release") is None, key=f"auto_{shot.key}",
@@ -1994,6 +2097,12 @@ with card(6):
             gaps = " and ".join(f"{a + 1}–{b + 1}" for a, b in shot.joins)
             st.info(f"**Joined shot.** The ball was out of sight between frames {gaps}, and the pieces were connected "
                     "because their motion matches. Split it if they are different balls.")
+            if st.button("Split This Shot", width="stretch"):
+                ss.split |= {shot.key}
+                st.rerun()
+        elif shot.came_back:
+            st.info("**Seen again.** This ball was lost for a moment and then found again. It counts as one shot, and only the launch "
+                    "is measured. Split it if they are different balls.")
             if st.button("Split This Shot", width="stretch"):
                 ss.split |= {shot.key}
                 st.rerun()
@@ -2025,8 +2134,8 @@ with card(6):
             if k not in shared:
                 st.caption(f"{t}.")
     with img_col:
-        st.html(f'<div class="tagged"><b>Shot {pick}</b>{review.tag_html(tags[pick - 1])}</div>')
-        lo, hi = max(0, shot.track.frames[0] - 3), min(video.frames - 1, shot.track.frames[-1] + 3)
+        st.html(f'<div class="tagged"><b>Shot {pick}</b>{review.tag_html(tags[pick - 1], reason_of(shot, grade))}</div>')
+        lo, hi = max(0, launch.frames[0] - 3), min(video.frames - 1, launch.frames[-1] + 3)
         view = st.slider("Video frame", lo + 1, hi + 1, int(shot.frames[len(shot.frames) // 2]) + 1, key=f"view_{shot.key}",
                          help="Steps through the flight. It only changes the picture, not the measurement.")
         base = frame_or_none(video, view - 1)
@@ -2086,6 +2195,8 @@ with results:
         with st.container(horizontal=True, horizontal_alignment="right").container(key="report_here", width=230):
             report_button("report_results")
         count_warning(sum(counted))
+        if problem := place_problem(ss):
+            st.warning(problem)
         camera_warning()
         if shared:  # one message, instead of the same one on every shot
             serious = any(k in g.problems for k in shared for g in grades if g.level == tr.LOW)
@@ -2124,10 +2235,9 @@ with results:
     b.metric("Average Exit Speed", show(speeds.mean(), " ft/s", len(used)), border=True)
     c.metric("Shot Count", sum(counted), border=True,
              help=f"Includes shots that need review. {len(used)} of them {'is' if len(used) == 1 else 'are'} in the averages.")
-    a.metric("Launch Angle Std. Deviation", show(angles.std(ddof=1), "°", several), border=True,
-             help="How much the angle varies from shot to shot. Smaller is more consistent. Needs 2 shots.")
-    b.metric("Exit Speed Std. Deviation", show(speeds.std(ddof=1), " ft/s", several), border=True,
-             help="How much the speed varies from shot to shot. Smaller is more consistent. Needs 2 shots.")
+    spread_help = "Shows how much your shots vary compared to the average. Lower means more consistent."
+    a.metric("Launch Angle Std. Deviation", spread(angles, "°"), border=True, help=spread_help)
+    b.metric("Exit Speed Std. Deviation", spread(speeds, " ft/s"), border=True, help=spread_help)
     c.metric("Rejected Tracks", len(rejected), border=True,
              help="Things that moved or looked like a ball but were not counted. See the Rejected tab.")
     charts_tab, table_tab, path_tab, rejected_tab = st.tabs(["Charts", "Shot Table", "Trajectories", "Rejected"])
@@ -2148,31 +2258,37 @@ with results:
                 st.caption(" ".join(notes))
     with table_tab:
         brief = shot_table(shots, grades, ss.excluded, ss.include_low, ss.model, shared)
-        shown = brief.drop(columns="Tags")
-        paper = brief.drop(columns=["Confidence", "± Angle (°)", "± Speed (ft/s)"]).rename(columns={"Tracked frames": "Points"})
+        shown = brief.drop(columns=["Confidence", "Tags"])
+        paper = brief.drop(columns=["± Angle (°)", "± Speed (ft/s)"]).rename(columns={"Tracked frames": "Points"})
         for c, e in (("Launch angle (°)", "± Angle (°)"), ("Exit speed (ft/s)", "± Speed (ft/s)")):
             paper[c] = ["" if v != v else with_error(v, d) for v, d in zip(brief[c], brief[e])]
         paper_table(paper, {"Fit error (in)": 2})
-        shown.insert(1, "Tags", [[t for t, _ in found] for found in tags])
+        shown.insert(1, "Confidence", [[found[0][0]] for found in tags])
+        shown.insert(2, "Tags", [[t for t, _ in found[1:]] for found in tags])
         theme = st.context.theme.type or "light"
-        colors = {c: st.get_option(f"theme.{theme}.{c}BackgroundColor") for c in ("green", "red")} | {"yellow": YELLOW_BACK[theme]}
+        colors = {c: st.get_option(f"theme.{theme}.{c}BackgroundColor") for c in ("green", "red")} | {
+            "yellow": YELLOW_BACK[theme], "gray": CHIP[theme], "outline": PAPER[theme]}
+        pills = lambda names, width, words: st.column_config.MultiselectColumn(
+            options=list(names), color=[colors[c] for c in names.values()], width=width, help=words)
         st.dataframe(shown, hide_index=True, width="stretch", column_config={
-            "Tags": st.column_config.MultiselectColumn(options=list(TAGS), color=[colors[c] for c in TAGS.values()], width=190,
-                                                       help="Shots without a tag are normal."),
+            "Confidence": pills(LEVELS, 130, "How accurate the measurement is. It never decides whether something is a shot. The reason is "
+                                "under Warnings or Notes, and on the tag of the shot in step 6."),
+            "Tags": pills(CHANGES, 110, "What you changed."),
             "Launch angle (°)": number(format="%.1f"), "Exit speed (ft/s)": number(format="%.1f"),
             "± Angle (°)": number("±", format="%.1f", help="Likely error of the angle, in degrees."),
             "± Speed (ft/s)": number("± ", format="%.1f", help="Likely error of the speed, in ft/s."),
-            "Confidence": st.column_config.TextColumn(help="How accurate the measurement is. It never decides whether something is a shot."),
             "Included": st.column_config.CheckboxColumn(help="Whether the shot is part of the averages."),
             "Tracked frames": number("Points", help="Clear sightings of the ball in flight."),
             "Fit error (in)": number(format="%.2f", help="Typical distance between the tracked ball and the fitted curve."),
-            "Joined": st.column_config.TextColumn(help="“Check” marks shots connected from separate pieces."),
+            "Joined": st.column_config.TextColumn(help="“Check” marks shots connected from separate pieces. “Seen again” means that the ball "
+                                                     "was lost and found again, and only the launch is measured."),
             "Warnings": st.column_config.TextColumn(width="large"), "Notes": st.column_config.TextColumn(width="large")})
         a, b, _ = st.columns([2, 2, 3])
         a.download_button("Download Shots (CSV)", table.to_csv(index=False), f"{stem}_shots.csv", "text/csv",
                           width="stretch")
         if not used.empty:
             summary = pd.DataFrame([{"Measure": c, "Mean": v.mean(), "Std. deviation (sample)": v.std(ddof=1),
+                                     "Std. deviation (% of average)": "Not Available" if (p := tr.percent_of(v.std(ddof=1), v.mean(), len(v))) is None else f"{p:.2f}",
                                      "Min": v.min(), "Max": v.max(), "Shots": len(v)}
                                     for c, v in ((c, used[c]) for c in ("Launch angle (°)", "Exit speed (ft/s)"))])
             paper_table(summary, dict.fromkeys(("Mean", "Std. deviation (sample)", "Min", "Max"), 2))

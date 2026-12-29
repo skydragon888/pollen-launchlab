@@ -139,7 +139,7 @@ PAIRS = {"h": (0, 179), "s": (0, 255), "v": (0, 255), "size": (0.2, 3.0)}
 CHOICES = {"fps_choice": (24, 25, 30, 60, 120, 240, "Custom"), "timing": ("auto", "timestamps", "constant"),
            "method": ("Side View", "Angled View"), "cal_tool": ("Set Distance", "Set Vertical"),
            "color_tool": ("Pick Color", "Draw Region"), "model": ("early", "drag"), "use_zone": (True, False),
-           "include_low": (True, False), "carried": (True, False), "color_ok": (True, False), "analyzed": (True, False)}
+           "include_low": (True, False), "ruler_ok": (True, False), "rectangle_ok": (True, False), "carried": (True, False), "color_ok": (True, False), "analyzed": (True, False)}
 POINTS = {"points": 2, "vertical": 2, "corners": 4}
 KINDS = {"edits": dict, "undo": dict, "redo": dict, "split": frozenset, "added": list, "added_undo": list, "excluded": list,
          "file_id": str, "video_name": str, "mark": str, "stills": vid.Stills, "video": vid.Video, "detect_key": tuple}

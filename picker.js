@@ -56,7 +56,9 @@ class Picker {
 
   line(o, tag) {
     const line = make(tag, "line");
-    line.append(make("span", "name", o.name), ...pills(o.tags));
+    const [level, ...others] = pills(o.tags), first = make("span", "level");  // a fixed width, so that the tags line up
+    if (level) first.append(level);
+    line.append(make("span", "name", o.name), first, ...others);
     return line;
   }
 

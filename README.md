@@ -59,8 +59,9 @@ FFmpeg is included through the `imageio-ffmpeg` package, so there is nothing els
   angle, use *Angled View* (below).
 - Use 120 or 240 fps and bright light. A fast shutter matters: at slow shutter speeds the ball smears into a faint streak
   that the color mask cannot find.
-- Place a ruler or tape measure (or the rectangle, for *Angled View*) **in the ball's flight plane**. This is the largest
-  source of error in practice.
+- Hold a ruler or yardstick (or stand the rectangle, for *Angled View*) **where the ball flies**, at the same distance from the camera
+  as the ball. If it is closer or farther away, all speeds are wrong. This is the most common mistake.
+- Film the ruler for a few seconds at the start of the video. Then take it away and launch without moving the camera.
 - Keep the release point in the frame, and other bright yellow objects out of it.
 - Transfer the **original** clip, by cable or by AirDrop with *All Photos Data* on. Edited or shared slow-motion copies often
   lose frames or contain speed ramps.
@@ -76,17 +77,22 @@ FFmpeg is included through the `imageio-ffmpeg` package, so there is nothing els
    - **Angled View.** Stand an upright rectangle, such as a board or door frame, in the ball's flight plane. Click its
      corners in the order shown, then enter its width and height. This replaces both Side View tools.
 
-   Drag any point to adjust it. *Undo* and *Redo* step through your changes.
+   Pictures at the top of this step show where the ruler or rectangle must be. Use the slider, or the buttons below it, to find a frame
+   that shows it. Drag any point to adjust it. *Undo* and *Redo* step through your changes.
 
    The **Ball Size** bar at the top of the page then compares the ball in the video with a real 2.80-inch ball. It stays
    visible while you scroll. Click it for the full details, which are also shown beside the masks in step 3. After you change a
    setting, it shows the old and new size for a few seconds. If there is no size yet, it says what to do next.
 3. **Ball Color.** Click the ball, then adjust the sliders until the right-hand mask shows one solid blob per ball.
    *Draw Region* limits the search to a box.
-4. **Find Shots.** Optionally enter how many balls you launched, and draw a **launch zone** around the launcher so that only shots
-   starting inside it count. Then press *Track All Shots*.
-5. **Results.** Averages, standard deviations, charts, a table with CSV export, and trajectories.
-6. **Review and Correct.** Pick a shot from the list, where tags mark the ones to look at. Click a tracked point to delete or restore it, move the release frame, exclude shots, split
+4. **Find Shots.**
+   - **Draw a launch zone** around the launcher (recommended). Only shots that start inside it count. You can skip it, but then bounces and
+     balls seen twice may be counted as extra shots.
+   - Optionally enter how many balls you launched.
+   - **Check the box** if the ruler was in line with the ball's path. If you leave it empty, the results show a warning.
+   - Press *Track All Shots*.
+5. **Results.** Averages, standard deviations (also as a percent of the average), charts, a table with CSV export, and trajectories.
+6. **Review and Correct.** Pick a shot from the list, where a tag shows the confidence of each one. Click a tracked point to delete or restore it, move the release frame, exclude shots, split
    a joined shot, or make an overlay video.
 
 Drag a box to move it, its edges or corners to resize it, or outside it to draw a new one. Press Esc to cancel a drag.
@@ -116,6 +122,15 @@ sharing results, the PDF report is the better choice.
 share the frame rate, calibration and ball color. If the two videos were filmed differently, turn on **Use Separate Settings for
 This Video** in step 1. The search region is always separate, because a drop and a launch cross different parts of the picture.
 
+### Standard deviation as a percent
+
+The standard deviation shows how much your shots vary. Beside it is the same number as a percent of the average, such as
+**± 1.2 ft/s (4.8%)**. Lower means more consistent.
+
+- **Formula:** standard deviation ÷ average × 100.
+- **Not Available** means that there are fewer than 2 shots, or that the average is too close to 0 (below 1° or 1 ft/s).
+- It is also in the PDF report and in the summary CSV.
+
 ### Confidence: how accurate is each shot?
 
 Every speed and angle comes with its likely error, such as **24.8 ± 0.9 ft/s**. About 9 times in 10, the true value is inside the ±.
@@ -124,11 +139,14 @@ ball's size shows that the scale is off.
 
 | Level | Speed within | Angle within | What you see | In the averages |
 |---|---|---|---|---|
-| **Good** | 5% | 2° | No tag | Yes |
-| **Fair** | 10% | 4° | A small note in step 6 | Yes |
-| **Low Confidence** | Worse than that | Worse than that | Yellow tag, and the reasons to the right of the shot's picture in step 6 | Yes, unless you turn off *Include Low Confidence Shots* |
+| **Good** | 5% | 2° | Green tag | Yes |
+| **Fair** | 10% | 4° | Gray tag | Yes |
+| **Low Confidence** | Worse than that | Worse than that | Yellow tag | Yes, unless you turn off *Include Low Confidence Shots* |
 | **Needs Review** | – | – | Yellow tag. There is too little for a speed or angle, or to tell whether it flies like a ball. Or a shot you added back hardly moved or has a ± above half of its speed | No |
 
+- **Every shot has one of these tags:** in the shot list, above its picture in step 6, and in the *Shot Table* tab. The PDF report and the
+  shots CSV include it too.
+- **Want to know why?** In step 6, point at the tag above the picture. For anything but Good, it shows the reason.
 - **Confidence never rejects a shot.** It only says how accurate the measurement is.
 - **You can change the limits** under *Advanced Settings* in step 5.
 - **Same problem on most shots?** If more than half of the shots share one, a single message at the top of step 5 gives the likely cause.
@@ -140,9 +158,8 @@ ball's size shows that the scale is off.
 A shot is never rejected only because it has few points. Something seen in just one frame cannot be told apart from a speck, so
 it is not listed.
 
-Two more tags show what you changed: **Added Back** (green) and **Excluded** (red). *Low Confidence* and *Needs Review* are yellow.
-A shot can have several tags, and most shots have none. The same tags are in the shot list, the *Shot Table* tab and the *Rejected*
-tab, and the line above the shot list counts them.
+Two more tags show what you changed: **Added Back** (green outline) and **Excluded** (red). They come after the confidence, such as
+"Shot 12 · Good · Added Back". The line above the shot list counts all tags.
 
 ### Lighting, glare and reflections
 
@@ -159,8 +176,6 @@ The app checks that each shot moves like a flying ball.
 - **Flashes are ignored completely.** If a ball-colored spot appears but the picture there hardly changes, or it blinks at one place, it is
   light and not a ball. Things that sit still, such as wood close to the ball's color, cannot form a shot either.
 - **Gravity looks wrong in every shot?** Then the frame rate or calibration is probably wrong, so the shots stay and are marked Needs Review.
-- **A real ball can still be counted twice** if it is lost for a moment, such as in front of a TV, because the second part flies like a
-  ball too. Turn on *Use a Launch Zone* in step 4 to count only what starts at the launcher.
 
 Projects from version 2.4 or earlier get most of this right away. Track the video again to also filter out the flashes.
 
@@ -182,11 +197,14 @@ The *Rejected* tab shows every track that was not counted, drawn over the video 
 - **Joined shots.** If a ball leaves the frame and comes back, or is hidden for a moment, the pieces become one shot when the later
   piece is where gravity and drag say it should be. Joined shots are marked "Check", and you can split them. A ball that
   bounces while out of sight is not joined, because its motion no longer matches.
+- **Balls seen again.** In front of something dark, such as a TV, a ball looks wider and can get lost. A ball can also leave over the top
+  of the picture and come back. The app follows it, so it counts once, and measures only the launch. The table says "Seen again", and you can
+  split it in step 6. A bounce that is found later can still count as a shot, so draw a launch zone.
 - **Shot count.** You get a warning if the count differs from the number of balls you entered.
 - **Moved camera.** The background is compared with the picture you calibrated on. A very plain background cannot be
   checked, and the app says so.
 - **Scale.** The ball size check shows the middle value of several clear frames, and warns you, with likely causes, if the ball is more
-  than 10% off. Blurred balls are measured across their narrow side. In Angled View, the scale at the ball's position is used.
+  than 10% off. A ruler in the wrong place is the first one to check. Blurred balls are measured across their narrow side. In Angled View, the scale at the ball's position is used.
 - **Different videos.** You get a warning if the two modes' videos differ in frame rate or resolution.
 
 ### Drop Test

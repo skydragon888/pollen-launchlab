@@ -20,6 +20,8 @@ from reportlab.pdfbase.ttfonts import TTFError, TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import CondPageBreak, Flowable, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+import tracker as tr
+
 INK, MUTED, LINE, QUIET = HexColor("#2A251D"), HexColor("#6B6458"), HexColor("#D8D0BF"), HexColor("#F3EFE6")
 POLLEN, AMBER, BAND, CURVE = HexColor("#F2B400"), HexColor("#A86F00"), HexColor("#FFF3CC"), HexColor("#9B9384")
 MARGIN = 0.75 * inch
@@ -221,7 +223,8 @@ def facts(rows):
 
 
 def tiles(items):
-    t = Table([[Paragraph(text(v), BIG) for _, v in items], [Paragraph(text(k), ParagraphStyle("t", parent=NOTE, alignment=TA_CENTER))
+    t = Table([[Paragraph("<br/>".join(text(p) if i == 0 else f'<font size="10.5">{text(p)}</font>' for i, p in enumerate(v.split("\n"))), BIG)
+                for _, v in items], [Paragraph(text(k), ParagraphStyle("t", parent=NOTE, alignment=TA_CENTER))
                                                             for k, _ in items]], colWidths=[WIDTH / len(items)] * len(items))
     t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), QUIET), ("INNERGRID", (0, 0), (-1, -1), 0, QUIET),
                            ("LINEAFTER", (0, 0), (-2, -1), 3, white), ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -234,7 +237,7 @@ FLAGGED = ("Low Confidence", "Needs Review")
 
 
 def shot_table(shots):
-    head = ["Shot", "Label", "In Average", "Angle", "Speed (ft/s)", "Points", "Fit Error (in)", "First Frame", "Notes"]
+    head = ["Shot", "Confidence", "In Average", "Angle", "Speed (ft/s)", "Points", "Fit Error (in)", "First Frame", "Notes"]
     widths = [0.42, 1.02, 0.62, 0.78, 0.8, 0.5, 0.58, 0.52]
     bold = ParagraphStyle("th", parent=CELL, fontName="Helvetica-Bold", fontSize=7.5, leading=9)
     side = [MIDDLE, CELL, MIDDLE, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, CELL]
@@ -262,11 +265,16 @@ def shot_table(shots):
 def _launch(d):
     several, some = d["n_used"] > 1, d["n_used"] > 0
     show = lambda v, unit, ok: f"{v:.1f}{unit}" if ok else "–"
+    def spread(average, sd, unit):
+        amount, percent = tr.spread_text(sd, average, d["n_used"], unit)
+        return "Not Available" if d["n_used"] < 2 else f"{amount}\n({percent})"
+
     out = [Paragraph("Results", HEAD), tiles([
-        ("Average Launch Angle", show(d["angle"][0], "°", some)), ("Angle Std. Deviation", show(d["angle"][1], "°", several)),
-        ("Average Exit Speed", show(d["speed"][0], " ft/s", some)), ("Speed Std. Deviation", show(d["speed"][1], " ft/s", several)),
+        ("Average Launch Angle", show(d["angle"][0], "°", some)), ("Angle Std. Deviation", spread(*d["angle"], "°")),
+        ("Average Exit Speed", show(d["speed"][0], " ft/s", some)), ("Speed Std. Deviation", spread(*d["speed"], " ft/s")),
         ("Shot Count", str(d["count"]))]), Spacer(1, 5),
-        Paragraph(text(f"Averages use {d['n_used']} shot{'' if d['n_used'] == 1 else 's'}. {d['rule']}"), NOTE)]
+        Paragraph(text(f"Averages use {d['n_used']} shot{'' if d['n_used'] == 1 else 's'}. {d['rule']} Percents show how much the shots vary compared to the average. "
+                              "Lower means more consistent."), NOTE)]
     if d["notes"]:
         style = ParagraphStyle("bullet", parent=SMALL, leftIndent=10, bulletIndent=1, spaceBefore=2)
         out += [KeepTogether([Paragraph("Check These", SUB)] + [Paragraph(text(n), style, bulletText="•") for n in d["notes"]])]

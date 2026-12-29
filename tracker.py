@@ -42,7 +42,9 @@ BRIEF = 5                # frames. A flash lasts no longer than this at one spot
 G_RANGE = (8.0, 80.0)    # ft/s^2. Wide, because balls that fly toward or away from the camera read 13 to 57 in real videos
 ENOUGH = 6               # with fewer points than this, a flight is never rejected for how it moves
 
-# Blob columns. CHANGE is NaN if not measured: in the first frame, for a blob that stays in place or
+WIDE = 2.4               # a flight may be followed through blobs up to this many times too wide for the ball
+# Blob columns. EDGE is 1 if cut off by the border, and in a track 2 for a blob that is too wide: both only help to
+# follow the ball and are never measured. CHANGE is NaN if not measured: in the first frame, for a blob that stays in place or
 # has the wrong shape, and in projects saved before it existed.
 X, Y, AREA, MINOR, MAJOR, EDGE, SOLIDITY, FILL, DIAM, CHANGE = range(10)
 COLUMNS = 10
@@ -329,6 +331,21 @@ def _blinking(short, t) -> list:
     return out
 
 
+def too_wide(blobs, ball_px, size_range=(0.6, 1.6)) -> np.ndarray:
+    """Blobs a bit larger than a ball may be, marked with EDGE = 2.
+
+    A blurred ball looks much wider in front of something dark, such as a TV, than in front of a white wall.
+    """
+    if len(blobs) == 0:
+        return blobs
+    wide = blobs[:, MINOR] / ball_px
+    ok = ((wide > size_range[1]) & (wide <= WIDE) & (blobs[:, MAJOR] <= 8 * ball_px) & (blobs[:, SOLIDITY] > 0.8)
+          & (blobs[:, FILL] > 0.8) & ~(blobs[:, CHANGE] < MIN_CHANGE))
+    out = blobs[ok].copy()
+    out[:, EDGE] = 2
+    return out
+
+
 # ------------------------------------------------------------------ tracking
 @dataclass
 class Track:
@@ -336,6 +353,7 @@ class Track:
     blobs: list = field(default_factory=list)
     ball: float = 0.0     # expected ball diameter in pixels at the last position
     joins: list = field(default_factory=list)  # (last frame before, first frame after) each gap
+    until: int | None = None  # last frame to measure, if the ball was then only followed through blobs too wide for it
 
     def add(self, frame, blob, ball):
         self.frames.append(int(frame))
@@ -346,6 +364,7 @@ class Track:
         if mark:
             self.joins.append((self.frames[-1], other.frames[0]))
         self.joins += other.joins
+        self.until = other.until if self.until is None else self.until
         self.frames += other.frames
         self.blobs += other.blobs
         self.ball = other.ball
@@ -380,18 +399,25 @@ def link_tracks(detections, t, geom, size_range=(0.6, 1.6), bounds=None, apart=f
     passed = []                       # detections that never became part of a track
     for f in range(min(len(detections), len(t))):
         blobs = detections[f]
-        blobs = ball_like(blobs, BALL_IN * geom.ppi_at(blobs[:, :2]), size_range)
+        expected = BALL_IN * geom.ppi_at(blobs[:, :2])
+        blobs, wide = ball_like(blobs, expected, size_range), too_wide(blobs, expected, size_range)
+        normal, blobs = len(blobs), np.concatenate([blobs, wide])
         size = BALL_IN * geom.ppi_at(blobs[:, :2])  # expected ball at each blob
         done += [k for k in active if t[f] - t[k.frames[-1]] > max_gap]
         active = [k for k in active if t[f] - t[k.frames[-1]] <= max_gap]
-        free = set(range(len(blobs)))
+        free = set(range(normal))  # a blob that is too wide never starts a track
         if active and len(blobs):
             cost = np.full((len(active), len(blobs)), 1e6)
             for i, k in enumerate(active):
                 v, gap = k.velocity(t), t[f] - t[k.frames[-1]]
                 dist = np.hypot(*(blobs[:, :2] - k.blobs[-1][:2] - v * gap).T)
-                ok = dist <= 1.2 * k.ball + 0.45 * np.hypot(*v) * gap
-                cost[i, ok] = dist[ok]
+                fall = [0, G / 2 * gap ** 2 * 12 * k.ball / BALL_IN]
+                dist[normal:] = np.hypot(*(blobs[normal:, :2] - k.blobs[-1][:2] - v * gap - fall).T)
+                near = 1.2 * k.ball + 0.45 * np.hypot(*v) * gap
+                ok = dist <= near
+                # One that is too wide must fit the motion better, and is taken only if there is no normal one.
+                ok[normal:] = (dist[normal:] <= 0.7 * near) & (len(k.frames) > 3) & (np.hypot(*v) > k.ball / 0.2)
+                cost[i, ok] = dist[ok] + near * (np.arange(len(blobs)) >= normal)[ok]
             for i, j in zip(*linear_sum_assignment(cost)):
                 if cost[i, j] < 1e6:
                     active[i].add(f, blobs[j], size[j])
@@ -423,8 +449,20 @@ def link_tracks(detections, t, geom, size_range=(0.6, 1.6), bounds=None, apart=f
                 loose = [p for i, p in enumerate(loose) if i not in best[1:]]
             else:
                 loose.append((f, blobs[j]))
-    tracks = _rejoin(_join(done + active, t, apart), t, geom, bounds, apart)
-    return tracks + _pairs(passed + loose, t, geom)
+    whole = done + active
+    for k in whole:
+        while k.blobs[-1][EDGE] == 2:  # nothing after them confirms that they were the ball
+            k.frames.pop(), k.blobs.pop()
+        # The ball looks different after such a stretch, so the launch is measured from the points before it.
+        seen = [f for f, b in zip(k.frames, k.blobs) if b[EDGE] != 2]
+        k.until = next((a for a, b in zip(seen, seen[1:]) if t[b] - t[a] > max_gap), None)
+        if k.until is not None and k.key in apart:  # split there by the user
+            n = next(i for i, (f, b) in enumerate(zip(k.frames, k.blobs)) if f > k.until and b[EDGE] != 2)
+            whole.append(replace(k, frames=k.frames[n:], blobs=k.blobs[n:], joins=[], until=None))
+            n = k.frames.index(k.until) + 1
+            k.frames, k.blobs, k.until = k.frames[:n], k.blobs[:n], None
+    tracks = _rejoin(_join(whole, t, apart), t, geom, bounds, apart)
+    return tracks + [k for k in _pairs(passed + loose, t, geom) if not _came_back(tracks, k, t, bounds, apart)]
 
 
 def _pairs(loose, t, geom) -> list[Track]:
@@ -475,7 +513,12 @@ def _join(tracks, t, apart=frozenset()) -> list[Track]:
             if p.blobs[-1][EDGE] or k.blobs[0][EDGE]:
                 continue
             v0, v1 = np.hypot(*p.velocity(t)), np.hypot(*k.velocity(t, at_end=False))
-            if v0 > still and v1 > 1.3 * v0:
+            most = v0
+            if p.velocity(t)[1] > 0:  # already falling, so it gets faster while it is hidden
+                span = lambda x, i, j: (t[x.frames[i]] + t[x.frames[j]]) / 2
+                later = span(k, 0, min(3, len(k.frames) - 1)) - span(p, -1 - min(3, len(p.frames) - 1), -1)
+                most = np.hypot(*(p.velocity(t) + [0, G * 12 * p.ball / BALL_IN * later]))
+            if v0 > still and v1 > 1.3 * most:
                 continue
             speed = max(v0, v1)
             dist = np.hypot(*(k.blobs[0][:2] - p.blobs[-1][:2]))
@@ -499,12 +542,15 @@ def _rejoin(tracks, t, geom, bounds, apart) -> list[Track]:
     must be where, and move as, that prediction says.
     """
     tracks = sorted(tracks, key=lambda k: k.frames[0])
-    clear = {id(k): [i for i, b in enumerate(k.blobs) if not b[EDGE]] for k in tracks}
+    clear = {}
+    for k in tracks:
+        whole = [i for i, b in enumerate(k.blobs) if not b[EDGE]]
+        clear[id(k)] = whole if len(whole) > 2 or len(k.blobs) > 4 else list(range(len(k.blobs)))
     motion = {}
 
     def last_motion(p):
         """Drag fit of the final free-flight stretch of p, as (start time, params)."""
-        i = [i for i, b in enumerate(p.blobs) if not b[EDGE]]
+        i = [i for i, b in enumerate(p.blobs) if b[EDGE] != 1]
         while len(i) >= 6:
             tt, xy = t[[p.frames[j] for j in i]], geom.to_ft(np.array([p.blobs[j][:2] for j in i]))
             start, end, _ = _flight(tt, xy)
@@ -522,7 +568,7 @@ def _rejoin(tracks, t, geom, bounds, apart) -> list[Track]:
     out = []
     for k in tracks:
         best, idx = None, clear[id(k)][:6]
-        if len(idx) >= 3:
+        if len(idx) >= 2:
             when = t[[k.frames[i] for i in idx]]
             seen = geom.to_ft(np.array([k.blobs[i][:2] for i in idx]))
             v_seen = np.array([np.polyfit(when - when[0], seen[:, a], 1)[0] for a in (0, 1)])
@@ -549,9 +595,52 @@ def _rejoin(tracks, t, geom, bounds, apart) -> list[Track]:
                         best = (score, p)
         if best:
             best[1].join(k)
-        else:
+        elif not _came_back(out, k, t, bounds, apart):
             out.append(k)
     return out
+
+
+def _came_back(tracks, k, t, bounds, apart) -> bool:
+    """If k is one of the tracks coming back over the top of the picture, joins it to that track."""
+    back = [(abs(np.log(r)), i) for i, p in enumerate(tracks) if p.key not in apart and (r := _over_the_top(p, k, t, bounds))]
+    if not back:
+        return False
+    p = tracks[min(back)[1]]
+    p.until = p.frames[-1] if p.until is None else p.until  # not exact enough to measure across
+    p.join(k)
+    return True
+
+
+def _over_the_top(p, k, t, bounds) -> float | None:
+    """If k can be ball p coming back down after it left over the top of the picture: its time away, relative to a free
+    flight straight up and down. None if not.
+
+    A ball that also flies toward the camera or away from it does not follow the predicted path closely, so this only
+    checks the edge, the direction and roughly the time and speed.
+    """
+    gap = t[k.frames[0]] - t[p.frames[-1]]
+    if bounds is None or bounds[1] > 0 or not 0 < gap <= MAX_AWAY_S or len(p.frames) < MIN_POINTS or k.blobs[0][EDGE] == 2:
+        return None
+    whole = [i for i, b in enumerate(p.blobs) if b[EDGE] != 1][-6:]  # a ball cut off by the edge seems to slow down
+    ends = [i for i, b in enumerate(k.blobs) if b[EDGE] != 1][:6]
+    ends = ends if len(ends) > 1 else list(range(min(len(k.blobs), 6)))
+    if len(whole) < 3 or len(ends) < 2:  # one sighting has no direction
+        return None
+
+    def motion(track, idx):
+        tt, xy = t[[track.frames[i] for i in idx]], np.array([track.blobs[i][:2] for i in idx])
+        return np.polyfit(tt - tt[0], xy, 1)[0], xy, tt
+    (out_v, xy, tt), (in_v, seen, when) = motion(p, whole), motion(k, ends)
+    pull = G * 12 * p.ball / BALL_IN                       # gravity in pixels
+    up = -out_v[1] - pull * (tt[-1] - tt[0]) / 2           # speed upward at the last whole sighting
+    if up <= 0 or in_v[1] <= 0 or in_v[0] * out_v[0] <= 0:
+        return None
+    away = when[0] - tt[-1]
+    if (xy[-1, 1] - up * (t[p.frames[-1]] - tt[-1]) > 3 * p.ball or seen[0, 1] > 6 * k.ball or seen[-1, 0] == xy[-1, 0]):
+        return None
+    ratio = away / (2 * up / pull)
+    across = (seen[0, 0] - xy[-1, 0]) / (out_v[0] * away)
+    return float(ratio) if 0.4 < ratio < 1.6 and 0.5 < across < 2 and 0.4 < in_v[1] / up < 2.5 else None
 
 
 # ------------------------------------------------------------------- fitting
@@ -772,6 +861,11 @@ class Shot:
         return self.track.key
 
     @property
+    def came_back(self) -> bool:
+        """Whether the ball was lost and then seen again. Only the first part is measured."""
+        return any(f > last_measured(self.track) and not b[EDGE] for f, b in zip(self.track.frames, self.track.blobs))
+
+    @property
     def joins(self):
         """Gaps bridged inside the measured flight."""
         return [j for j in self.track.joins if self.frames[0] <= j[0] and j[1] <= self.frames[-1]]
@@ -890,7 +984,7 @@ def _uncertain(t, xy, ppi) -> bool:
 def unmeasured(track, t_all, geom, note) -> Shot:
     """A shot that counts, but has too little to give a speed or an angle."""
     frames, blobs = np.array(track.frames), np.array(track.blobs)
-    ok = blobs[:, EDGE] == 0
+    ok = (blobs[:, EDGE] == 0) & (frames <= last_measured(track))
     if ok.any():
         frames, blobs = frames[ok], blobs[ok]
     xy, t = geom.to_ft(blobs[:, :2]), t_all[frames]
@@ -905,12 +999,40 @@ def _looks(blobs, ppi):
             float(np.median(np.hypot(JITTER_PX, JITTER_BLUR * smear) / ppi)) / 12)
 
 
+def last_measured(track) -> float:
+    """The last frame of a track that may be measured."""
+    return np.inf if track.until is None else track.until
+
+
+def launch_part(track) -> Track:
+    """The part of a track that is measured and judged. What follows only shows where the same ball went."""
+    if track.until is None:
+        return track
+    n = sum(f <= track.until for f in track.frames)
+    return replace(track, frames=track.frames[:n], blobs=track.blobs[:n], until=None,
+                   joins=[j for j in track.joins if j[1] <= track.until])
+
+
+def percent_of(sd, average, n) -> float | None:
+    """A standard deviation as a percent of the average. None with fewer than 2 shots, or if the average is so close to 0
+    (in degrees or ft/s) that the percent would mean nothing."""
+    if n < 2 or not np.isfinite(sd) or abs(average) < 1:
+        return None
+    return float(sd / abs(average) * 100)
+
+
+def spread_text(sd, average, n, unit) -> tuple[str, str]:
+    """A standard deviation and its percent of the average, such as ("± 1.2 ft/s", "4.8%")."""
+    percent = percent_of(sd, average, n)
+    return "Not Available" if n < 2 else f"± {sd:.1f}{unit}", "Not Available" if percent is None else f"{percent:.1f}%"
+
+
 def fit_track(track, t_all, geom: Geometry, window=0.15, release_frame=None, deleted=frozenset(),
               min_travel_in=12.0, min_speed=8.0) -> Shot | None:
     """Turn a track into a Shot, or None if it is not a launched ball."""
     frames, blobs = np.array(track.frames), np.array(track.blobs)
     size = geom.ppi_at(blobs[:, :2]) / geom.ppi  # 1 everywhere in the side view
-    ok = (blobs[:, EDGE] == 0) & ~np.isin(frames, list(deleted))
+    ok = (blobs[:, EDGE] == 0) & ~np.isin(frames, list(deleted)) & (frames <= last_measured(track))
     if ok.sum() < MIN_POINTS:
         return None
     # A partly hidden ball (leaving the launcher) has a shifted centre. Two balls
@@ -992,10 +1114,10 @@ def fit_added(shot, track, t_all, geom, window=0.15, release_frame=None, deleted
     """
     rough = lambda s: s.early.speed_err / max(s.early.speed, 1e-6)
     fine = shot is not None and rough(shot) <= MOST_ERROR
-    if fine and shot.travel_in >= 0.5 * _moved(track, geom):
+    if fine and shot.travel_in >= 0.5 * _moved(launch_part(track), geom):
         return shot
     keep = [i for i, (f, b) in enumerate(zip(track.frames, track.blobs))
-            if not b[EDGE] and f not in deleted and (release_frame is None or f >= release_frame)]
+            if not b[EDGE] and f <= last_measured(track) and f not in deleted and (release_frame is None or f >= release_frame)]
     if len(keep) < 2:
         return shot
     frames = np.array(track.frames)[keep]
@@ -1141,7 +1263,7 @@ def _near_another(k, tracks, t, geom) -> bool:
     """Whether a scrap of motion touches the end of another flight, in time and place."""
     first, last = np.array(k.blobs[0][:2]), np.array(k.blobs[-1][:2])
     for o in tracks:
-        if o is k or len(o.frames) < max(MIN_POINTS, len(k.frames) + 1) or _moved(o, geom) < 2:
+        if o.key == k.key or len(o.frames) < max(MIN_POINTS, len(k.frames) + 1) or _moved(o, geom) < 2:
             continue
         after, before = t[k.frames[0]] - t[o.frames[-1]], t[o.frames[0]] - t[k.frames[-1]]
         for gap, spot, end, v in ((after, first, o.blobs[-1][:2], o.velocity(t)),
@@ -1193,13 +1315,14 @@ def sort_tracks(tracks, t, geom, window=0.15, edits=None, min_travel_in=12.0, mi
 
     def judge(k, e):
         """(shot or None, reason to reject it or None, its uncertain measurement or None, inches moved, rough ft/s, whether it flies like a ball)."""
+        k, whole = launch_part(k), k
         moved = _moved(k, geom)
         speed, straight = _rough_motion(k, t, geom)
         # A ball seen in only a few frames has a short path because of that.
         few = len(k.frames) < FEW_POINTS and speed >= min_speed and straight > 0.7
         shot, reason, rough = None, "Did not move" if moved < (1 if few else 2) else None, None
         if not reason:
-            shot = fit(k, e)
+            shot = fit(whole, e)
         if shot and shot.rough:  # its speed is too uncertain to decide whether it is a shot
             shot, rough = None, shot
         if reason:
@@ -1253,7 +1376,7 @@ def sort_tracks(tracks, t, geom, window=0.15, edits=None, min_travel_in=12.0, mi
         elif rough and rough.early.speed_err <= MOST_ERROR * rough.early.speed:
             shot = rough
         if shot is None:
-            n = sum(not b[EDGE] for b in k.blobs)
+            n = sum(not b[EDGE] for b in launch_part(k).blobs)
             shot = unmeasured(k, t, geom, "The whole ball was seen in fewer than 2 frames, so there is no speed or angle" if reason else
                               f"Only {n} clear point{'' if n == 1 else 's'}: too few for a reliable speed or angle" if n < MIN_POINTS else
                               f"Seen in {n} frames, but the ball's size or motion changes too much between them for a reliable "

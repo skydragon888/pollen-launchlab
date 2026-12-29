@@ -17,6 +17,8 @@ FOLDER = Path(__file__).parent
 TAG_CSS = """
 .tag {display: inline-block; font-size: .78rem; font-weight: 600; line-height: 1.35; padding: .08rem .55rem; border-radius: 1rem; white-space: nowrap}
 .tag.green {background: var(--done-back); color: var(--done-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--done-text) 35%, transparent)}
+.tag.outline {background: transparent; color: var(--done-text); box-shadow: inset 0 0 0 1.5px var(--done-text)}
+.tag.gray {background: var(--chip); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent)}
 .tag.red {background: var(--bad-back); color: var(--bad-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad-text) 35%, transparent)}
 .tag.yellow {background: var(--chosen); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 25%, transparent)}
 """
@@ -26,7 +28,7 @@ button {width: 100%; min-height: 2.5rem; display: flex; align-items: center; gap
         text-align: left; cursor: pointer; background: var(--st-secondary-background-color); border: 1px solid var(--st-border-color); border-radius: var(--st-base-radius, .6rem)}
 button:hover, button:focus-visible, button[aria-expanded="true"] {border-color: var(--st-primary-color); outline: none}
 .line {display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .4rem; flex: 1; min-width: 0}
-.name {margin-right: .2rem}
+.name {min-width: 4.3rem; font-variant-numeric: tabular-nums} .level {min-width: 7.6rem; display: flex}
 .arrow {width: .5rem; height: .5rem; border: solid var(--muted); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); flex: none}
 .list {position: fixed; inset: auto; margin: 0; padding: .3rem; overflow-y: auto; color: var(--ink); background: light-dark(#fff, #242019); font: inherit;
        border: 1px solid var(--st-border-color); border-radius: var(--st-base-radius, .6rem); box-shadow: 0 6px 24px rgba(0, 0, 0, .25)}
@@ -113,8 +115,12 @@ def _plotly_code() -> bytes:
     return (Path(plotly.__file__).parent / "package_data" / "plotly.min.js").read_bytes()
 
 
-def tag_html(tags) -> str:
-    return "".join(f'<span class="tag {color}">{html.escape(text)}</span>' for text, color in tags)
+def tag_html(tags, why="") -> str:
+    """Tags for the page. `why` shows when the mouse is over the first one, or when it has the keyboard."""
+    out = [f'<span class="tag {color}">{html.escape(text)}</span>' for text, color in tags]
+    if why:
+        out[0] = f'<span class="why" tabindex="0">{out[0]}<span class="tip" role="tooltip">{html.escape(why)}</span></span>'
+    return "".join(out)
 
 
 def _listener(key, context, on_value):
