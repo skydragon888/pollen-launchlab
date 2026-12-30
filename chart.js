@@ -15,6 +15,8 @@ class Chart {
   constructor(root) {
     this.plot = root.querySelector(".chart-plot");
     this.graph = new Graph(this.plot, { extra: () => this.ticks() });
+    this.legend = make("div", "graph-legend");
+    this.plot.before(this.legend);
     this.watch = new ResizeObserver(() => this.draw());
     this.watch.observe(this.plot);
     onTheme(this.plot, () => this.draw());
@@ -28,6 +30,7 @@ class Chart {
     this.closed = true;
     this.watch.disconnect();
     this.graph.close();
+    this.legend.remove();
     window.removeEventListener("beforeprint", this.paper);
     window.removeEventListener("afterprint", this.screen);
     if (this.plotted) this.Plotly.purge(this.plot);
@@ -37,6 +40,13 @@ class Chart {
     this.d = d;
     this.plot.setAttribute("aria-label", d.label);
     this.plot.style.height = `${d.height}px`;
+    this.legend.replaceChildren(...d.legend.map(({ kind, name, color, fill }) => {
+      const item = make("span", ""), mark = make("i", kind);
+      if (kind !== "band") mark.style.borderColor = color;
+      if (fill) mark.style.background = fill;
+      item.append(mark, name);
+      return item;
+    }));
     this.draw();
     if (this.Plotly) return;
     loadPlotly(d.plotly).then((P) => { if (!this.closed) { this.Plotly = this.graph.Plotly = P; this.draw(); } },

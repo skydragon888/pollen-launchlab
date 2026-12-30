@@ -32,6 +32,10 @@ __pycache__/
 *.heic
 *.HEIC
 
+# The example is made by make_example.py and has nothing real in it
+!example/example.mp4
+!example/example.launchlab
+
 # Passwords and private settings
 .env
 .env.*

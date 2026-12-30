@@ -5,6 +5,7 @@ video frame scaled so its longest side is at most MAX_SIDE.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import subprocess
@@ -21,6 +22,16 @@ FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
 class VideoError(ValueError):
     pass
+
+
+def fingerprint(path):
+    """Tells videos apart by their contents, so that a renamed or moved copy is still the same video."""
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        parts = f.read(1 << 20)
+        f.seek(max(0, size - (1 << 20)))
+        parts += f.read()
+    return f"{size}-{hashlib.sha256(parts).hexdigest()[:24]}"
 
 
 def _typical_fps(pts: np.ndarray) -> float:

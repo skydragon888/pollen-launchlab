@@ -87,7 +87,7 @@ for _fps in (30, 60, 240):
 
 
 def calibrate(scene):
-    """What the user's clicks would give: a 36 in ruler and a plumb line, or the
+    """What the user's clicks would give: a 36 in reference object and a plumb line, or the
     corners of a 72 x 48 in rectangle clicked to the nearest pixel."""
     if scene.yaw or scene.pitch:
         corners = [np.round(scene.to_px(p)) for p in ((5, 6), (11, 6), (11, 2), (5, 2))]

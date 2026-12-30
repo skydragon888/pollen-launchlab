@@ -114,7 +114,11 @@ GRAPH_CSS = """
 .graph-bar .graph-buttons button {font: inherit; font-size: .9rem; font-weight: 600; min-width: 2rem; min-height: 1.9rem; padding: .1rem .6rem; color: var(--ink); cursor: pointer;
         background: var(--st-secondary-background-color); border: 1px solid var(--st-border-color); border-radius: .5rem}
 .graph-bar .graph-buttons button:hover {border-color: var(--st-primary-color)} .graph-bar .graph-buttons button:focus-visible {outline: 2px solid #F2B400; outline-offset: 1px}
-@media print {.graph-bar {display: none} .graph.scrolls {box-shadow: none}}
+.graph-legend {display: flex; flex-wrap: wrap; gap: .15rem 1rem; margin: 0 0 .3rem; font-size: .84rem; color: var(--ink)}
+.graph-legend span {display: inline-flex; align-items: center; gap: .4rem} .graph-legend i {display: block; flex: none; box-sizing: border-box}
+.graph-legend i.dot {width: .75rem; height: .75rem; border-radius: 50%; border: 2px solid} .graph-legend i.line {width: 1.5rem; border-top: 2.5px solid}
+.graph-legend i.dash {width: 1.5rem; border-top: 2px dashed} .graph-legend i.band {width: 1.5rem; height: .75rem; border-radius: .15rem}
+@media print {.graph-legend {print-color-adjust: exact; -webkit-print-color-adjust: exact; color: #2A251D} .graph-bar {display: none} .graph.scrolls {box-shadow: none}}
 """
 CHART_CSS = GRAPH_CSS + """
 .chart-plot {width: 100%; color: var(--ink); background-color: light-dark(#fff, #242019)}
@@ -171,6 +175,18 @@ _drawing = st.components.v2.component("launchlab_drawing", html="<div></div>", i
 export default function ({ data, parentElement }) {
   const box = parentElement.querySelector("div");
   if (box.launchlabHtml !== data.html) box.innerHTML = box.launchlabHtml = data.html;
+}""")
+_scroll = st.components.v2.component("launchlab_scroll", html="<div></div>", js="""
+export default function ({ data }) {
+  if (!data.turn || window.launchlabTurn === data.turn) return;
+  window.launchlabTurn = data.turn;
+  const look = (left) => {  // the step may appear a moment later
+    const card = document.querySelector(`.st-key-card_${data.step}`);
+    if ((!card || !card.offsetHeight) && left) return setTimeout(look, 60, left - 1);
+    if (data.step === 1) document.querySelector('[data-testid="stMain"]').scrollTo({ top: 0 });
+    else card?.scrollIntoView({ block: "start" });
+  };
+  requestAnimationFrame(() => look(30));
 }""")
 _marks = st.components.v2.component("launchlab_marks", html='<div class="strip" role="group" aria-label="Suggested frames"></div>', css=MARKS_CSS,
                                     js=_script("marks.js"))
@@ -232,6 +248,11 @@ def drawing(key, content: str):
     _drawing(key=key, data={"html": content})
 
 
+def scroll_to(key, step, turn):
+    """Bring a step into view, once for every new `turn`."""
+    _scroll(key=key, data={"step": step, "turn": turn})
+
+
 def limits_of(x, y, margin=0.06):
     """How far a graph may be moved: the area with data and a little more, below zero only if the data is there."""
     out = []
@@ -243,13 +264,29 @@ def limits_of(x, y, margin=0.06):
     return out
 
 
+def legend_of(figure):
+    """What the marks of a chart mean. The page draws this above the chart, where it wraps and is never cut off."""
+    out = []
+    for d in figure.data:
+        if d.name and d.showlegend is not False:
+            dots = d.mode == "markers"
+            out.append({"kind": "dot" if dots else "dash" if d.line.dash else "line", "name": d.name,
+                        "color": d.marker.line.color if dots else d.line.color, "fill": d.marker.color if dots else ""})
+    for d in figure.layout.shapes:
+        if d.showlegend:
+            band = d.type == "rect"
+            out.append({"kind": "band" if band else "dash", "name": d.name, "color": d.line.color,
+                        "fill": f"color-mix(in srgb, {d.fillcolor} {d.opacity * 100:.0f}%, transparent)" if band else ""})
+    return [{**i, "color": "currentColor" if i["color"] == INK else i["color"]} for i in out]
+
+
 def graph(key, figure, label, limits, context, height, equal=False, numbers=False, paper=690):
     """A chart that can be moved and zoomed within `limits` (see graph.js). The view is kept until `context` changes.
 
     `equal`: both scales stay the same. `numbers`: the x-axis has shot numbers, and as many are labeled as fit. `paper` is the
     width when printing. The color INK in the figure becomes the text color of the page, in either theme.
     """
-    _chart(key=key, data={"figure": figure.to_json(), "label": label, "limits": limits, "context": str(context), "height": height,
+    _chart(key=key, data={"figure": figure.to_json(), "label": label, "limits": limits, "context": str(context), "height": height, "legend": legend_of(figure),
                           "equal": equal, "numbers": numbers, "paper": paper, "ink": INK, "plotly": _plotly_url()})
 
 

@@ -32,7 +32,7 @@ def reaches(function, seen):
 
 
 def writes_outside(function):
-    own = {n.id for n in ast.walk(function) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    own = {n.id for n in ast.walk(function) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)} | {a.arg for a in function.args.args}
     used = {n.id for n in ast.walk(function) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
     return bool((used - own) & outside_containers()) or "st.sidebar" in ast.unparse(function)
 

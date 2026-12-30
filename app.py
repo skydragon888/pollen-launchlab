@@ -4,7 +4,6 @@ import base64
 import copy
 import dataclasses
 import datetime
-import hashlib
 import html
 import json
 import os
@@ -32,7 +31,7 @@ import tracker as tr
 import video as vid
 from canvas import canvas, jpeg, start_download
 
-VERSION = "2.9"
+VERSION = "2.10"
 FOLDER = Path(__file__).resolve().parent
 # Page colors live in .streamlit/config.toml, for the light and the dark theme. Chart colors must be
 # readable on both, so neutral ones are see-through and text takes the theme's own color.
@@ -52,29 +51,37 @@ DEFAULTS = {**LIMITS, "h": (20, 40), "s": (90, 255), "v": (90, 255), "kernel": 9
             "min_speed": 8.0, "model": "early", "include_low": True, "color_tool": "Pick Color",
             "points": [], "vertical": [], "corners": [], "cal_ref": None, "cal_size": None, "undo": {}, "redo": {},
             "roi": None, "zone": None, "edits": {}, "split": frozenset(), "added": [], "added_undo": [], "excluded": [],
-            "owned": [], "carried": False, "color_ok": False, "open_error": None, "analyzed": False}
+            "owned": [], "carried": False, "color_ok": False, "open_error": None, "analyzed": False, "step": 1, "recheck": [], "same_place": None}
 MODELS = {"early": "Early-window fit", "drag": "Drag model"}
 LAUNCH, DROP = MODES = ("Launch Analyzer", "Drop Test")
 # Each mode keeps its own copy of these, so switching modes never mixes two videos.
 OWN = ("video", "file_id", "video_name", "owned", "detections", "detect_key", "stills", "cal_frame", "color_frame",
        "zone_frame", "timing", "roi", "zone", "edits", "split", "added", "added_undo", "excluded", "clip", "pick", "carried",
-       "color_ok", "open_error", "mark", "offered", "frame_used", "edits_undo", "asked", "size_last", "analyzed", "pick_key", "suggested", "search")
+       "color_ok", "open_error", "mark", "offered", "frame_used", "edits_undo", "asked", "size_last", "analyzed", "pick_key", "suggested", "search",
+       "step", "recheck", "same_place")
 # Settings of the page that are the same in both modes.
 EXTRA = ("use_zone", "n_launched", "min_travel", "min_speed", "model", "include_low", "window", "color_tool", "drop_result", *LIMITS)
-NOT_SAVED = ("owned", "clip", "open_error", "offered", "pick_key", "search", "edits_undo", "asked")  # these never go in a project file
+NOT_SAVED = ("owned", "clip", "open_error", "offered", "pick_key", "search", "edits_undo", "asked", "step", "recheck", "same_place")  # these never go in a project file
 # Both modes use the same copy of these, unless a mode is set to use separate settings.
 CALIBRATION = ("points", "vertical", "corners", "cal_ref", "cal_size", "undo", "redo", "ruler_ok", "rectangle_ok")
 SHARED = CALIBRATION + ("fps_choice", "fps_custom", "method", "cal_tool", "inches", "rect_w", "rect_h", "h", "s", "v",
                         "kernel", "size")
 STEPS = {LAUNCH: ["Video", "Calibration", "Ball Color", "Find Shots", "Results", "Review and Correct"],
          DROP: ["Video", "Calibration", "Ball Color", "Track the Drop", "Drop Test Result"]}
-WAITING = {2: "Open a video first. Then you will set the scale here.",
-           3: "Finish the calibration first. Then you will pick the ball's color here.",
-           4: "Finish the calibration first. Then the app can look for balls.",
-           5: "Nothing to show yet. Your results appear here after tracking.",
+WAITING = {2: "Finish the Video step first. Then you will set the scale here.",
+           3: "Finish the Calibration step first. Then you will pick the ball's color here.",
+           4: "Finish the Calibration step first. Then the app can look for balls.",
+           5: "Nothing to show yet. Your results appear here after step 4.",
            6: "Nothing to review yet. Once shots are found, you can check and correct each one here."}
-STATUS = {"done": "✓ Done", "current": "Current", "todo": "Not ready yet"}
-# Tags of shots, and their colors: the green of "Done", the yellow of "Current" and the red of errors.
+STATUS = {"done": "✓ Done", "check": "Check This", "current": "To Do", "todo": "Not Ready Yet"}
+TRACK = {False: "Track All Shots", True: "Track the Ball"}  # the button of step 4, for a drop test or not
+WRONG_SIZE = "The Ball Looks the Wrong Size"
+SIZE_STEPS = (2, 3, 5)  # the steps that show the Ball Size bar
+EXAMPLE = FOLDER / "example"  # made by make_example.py
+# What can be used again for another video if the camera has not moved, besides the boxes.
+SETUP = ("points", "vertical", "corners", "cal_ref", "cal_size", "ruler_ok", "rectangle_ok", "method", "inches", "rect_w", "rect_h", "h", "s", "v",
+         "kernel", "size")
+# Tags of shots, and their colors: the green of "Done", the yellow of "Check This" and the red of errors.
 LEVELS = {tr.GOOD: "green", tr.FAIR: "gray", tr.LOW: "yellow", tr.NEEDS_REVIEW: "yellow"}
 CLICKS = {"check": "Check or Delete", "first": "Set First Point", "last": "Set Last Point"}  # what a click on a point does in step 6
 CHANGES = {"Added Back": "outline", "Excluded": "red"}
@@ -94,17 +101,22 @@ CSS = """<style>
 [class*="st-key-card_"] {background: light-dark(#fff, #242019); box-shadow: 0 1px 3px rgba(60, 45, 10, .06); padding: 1.3rem 1.5rem}
 .brand h1 {font-size: 2.5rem; padding: 0; margin: 0; line-height: 1.15}
 .brand p {font-size: 1.15rem; color: var(--muted); margin: .1rem 0 .3rem}
+.brand p.purpose {font-size: 1.05rem; color: var(--ink); margin: .1rem 0 .5rem}
 .now {font-size: 1.05rem; overflow-wrap: anywhere} .now b {font-weight: 650}
 .step {display: flex; align-items: center; gap: .7rem}
 .step h2 {font-size: 1.4rem; padding: 0; margin: 0; flex: 1}
 [data-testid="stElementContainer"]:has(table.paper) {display: none}
 .badge {width: 2rem; height: 2rem; border-radius: 50%; display: grid; place-items: center; flex: none;
         font-weight: 700; background: var(--chip); color: var(--muted)}
-.badge.current, .badge.done {background: #F2B400; color: var(--dark)}
+.badge.current {background: var(--ink); color: var(--card)}
+.badge.done {background: var(--done-back); color: var(--done-text); box-shadow: inset 0 0 0 1.5px var(--done-text)}
+.badge.check {background: #F2B400; color: var(--dark)}
 .pill {font-size: .85rem; font-weight: 600; padding: .15rem .7rem; border-radius: 1rem; background: var(--quiet);
        color: var(--muted); white-space: nowrap}
-.pill.current {background: var(--chosen); color: var(--ink)}
+.pill.check {background: #F2B400; color: var(--dark)}
+.pill.current {color: var(--ink); box-shadow: inset 0 0 0 1px var(--muted)}
 .pill.done {background: var(--done-back); color: var(--done-text)}
+.reason {margin: .35rem 0 0 2.7rem; font-size: .92rem; color: var(--ink)}
 TAG_CSS
 .field {font-size: .875rem}
 .tagged {display: flex; flex-wrap: wrap; align-items: center; gap: .35rem} .tagged b {font-size: 1.05rem; margin-right: .2rem}
@@ -114,7 +126,7 @@ TAG_CSS
         box-shadow: 0 4px 16px rgba(0, 0, 0, .3)}
 .why:is(:hover, :focus) .tip {display: block}
 [data-testid="stHtml"]:has(.why), [data-testid="stElementContainer"]:has(.why) {overflow: visible; position: relative; z-index: 5}
-/* The ruler pictures. */
+/* The pictures of where the reference object goes. */
 .where {display: flex; flex-wrap: wrap; gap: .5rem .8rem; margin: 0} .where figure {flex: 1 1 9rem; max-width: 15rem; margin: 0; text-align: center}
 .where svg {width: 100%; height: auto; display: block; border-radius: .5rem; background: var(--quiet)}
 .where svg .ink {fill: var(--ink)} .where svg .muted {fill: var(--muted)} .where svg .line {stroke: var(--muted); fill: none}
@@ -123,10 +135,33 @@ TAG_CSS
 /* Suggested frames under the slider of step 3. */
 .st-key-frame_marks {margin-top: -1.35rem}
 .which {font-size: .9rem; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums}
-.strip {display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; margin: .2rem 0 .4rem}
-.strip span.item {display: flex; align-items: center; gap: .45rem; font-size: .92rem; color: var(--muted)}
-.strip .badge {width: 1.5rem; height: 1.5rem; font-size: .8rem}
-.strip .item.current {color: var(--ink); font-weight: 700}
+/* The step names. Each one's mark and color are set by step_look(). */
+[data-testid="stElementContainer"]:has(.step-look) {display: none}
+.st-key-strip {flex-wrap: nowrap !important; overflow-x: auto; gap: .15rem; min-height: 2.7rem; align-items: center; padding: .1rem 0}
+.st-key-strip > * {flex: none; width: auto !important}
+.st-key-strip button {padding: .25rem .6rem; min-height: 2.2rem; border-radius: .6rem; color: var(--muted); white-space: nowrap}
+.st-key-strip button p {font-size: .92rem}
+.st-key-strip button:hover {background: var(--quiet); color: var(--ink)} .st-key-strip button:focus-visible {outline: 2px solid #F2B400; outline-offset: -2px}
+.st-key-strip button::before {content: ""; width: 1.25rem; height: 1.25rem; margin-right: .4rem; border-radius: 50%; display: inline-grid; place-items: center; flex: none;
+        box-sizing: border-box; font-size: .78rem; font-weight: 800; border: 2px solid var(--muted)}
+@media (max-width: 1300px) {.st-key-strip {gap: 0} .st-key-strip button {padding: .25rem .38rem} .st-key-strip button p {font-size: .83rem}
+  .st-key-strip button::before {width: 1.05rem; height: 1.05rem; margin-right: .25rem; font-size: .7rem} .st-key-strip .tag {margin-right: .2rem; font-size: .7rem}
+  .stApp [data-testid="stMetricValue"] {font-size: 1.3rem} [class*="st-key-card_"] [data-testid="stButtonGroup"] button {padding: .25rem .45rem; font-size: .8rem}}
+/* Back and Next stay at the bottom of the window. */
+[data-testid="stLayoutWrapper"]:has(> .st-key-nav) {position: sticky; bottom: 0; z-index: 80; background: PAGE_BACK}
+.st-key-nav {padding: .6rem 0; align-items: center} .st-key-nav button {min-width: 7rem}
+.st-key-nav .need {font-weight: 600} .nav-say {text-align: right}
+.film ul {margin: 0; padding: 0; list-style: none; display: grid; gap: .55rem} .film li {display: flex; gap: .6rem; margin: 0; line-height: 1.4}
+.film li::before {content: "✓"; color: var(--done-text); font-weight: 800}
+.three {display: flex; flex-wrap: wrap; gap: .4rem 2rem; margin: .1rem 0 .3rem; font-size: 1.05rem} .three b {margin-right: .35rem}
+.scene svg {width: 100%; max-width: 27rem; height: auto; display: block; margin: 0 auto; border-radius: .5rem; background: var(--quiet)}
+.scene svg .ink {fill: var(--ink)} .scene svg .muted {fill: var(--muted)} .scene svg .line {stroke: var(--muted); fill: none}
+.scene svg .paper {fill: var(--card); stroke: var(--ink)}
+/* The box with everything to check. */
+.st-key-things [data-testid="stExpander"] details {border-color: #F2B400; background: color-mix(in srgb, #F2B400 9%, var(--card))}
+.st-key-things [data-testid="stExpander"] summary p {font-weight: 650}
+[data-testid="stElementContainer"]:has(.paper-list) {display: none}
+.stApp [data-testid="stMultiSelect"] [data-tag], .stApp [data-testid="stMultiSelect"] [data-tag] * {color: var(--dark) !important}
 /* Dark text on yellow, and never yellow text on white. */
 [data-testid="stBaseButton-primary"]:enabled, [data-testid="stBaseButton-primary"]:enabled p {color: var(--dark) !important; font-weight: 650}
 [data-testid="stSliderThumbValue"], [data-testid="stSliderThumbValue"] * {color: var(--ink) !important}
@@ -138,9 +173,11 @@ button[role="radio"][aria-checked="true"] {background: var(--chosen) !important}
    sit at the top of the page and stay there while everything else scrolls. */
 [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"]
   :is([data-testid="stLayoutWrapper"], [data-testid="stVerticalBlock"]):has(.st-key-size_bar):not(:has(> .st-key-size_bar)) {display: contents}
-[data-testid="stLayoutWrapper"]:has(> .st-key-size_bar) {position: sticky; top: 3.75rem; z-index: 90; order: -1;
+[data-testid="stLayoutWrapper"]:has(> .st-key-top) {order: -3}
+[data-testid="stLayoutWrapper"]:has(> .st-key-strip) {position: sticky; top: 3.75rem; z-index: 91; order: -2; background: PAGE_BACK}
+[data-testid="stLayoutWrapper"]:has(> .st-key-size_bar) {position: sticky; top: 6.6rem; z-index: 90; order: -1;
         background: PAGE_BACK}
-[data-testid="stMain"] {scroll-padding-top: 7.5rem}
+[data-testid="stMain"] {scroll-padding-top: 10rem; scroll-padding-bottom: 4.5rem}
 .st-key-size_bar button, .st-key-size_bar button:is(:hover, :active, :focus, [aria-expanded="true"]) {
         min-height: 2.2rem; padding: .2rem .9rem; background: light-dark(#fff, #242019);
         box-shadow: 0 2px 8px rgba(60, 45, 10, .12)}
@@ -190,7 +227,8 @@ button[role="radio"][aria-checked="true"] {background: var(--chosen) !important}
   [data-testid="stSelectSlider"], [data-testid="stButtonGroup"], [data-testid="stCheckbox"], [data-testid="stRadio"],
   [data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stTextInput"], [data-testid="stNumberInput"],
   [data-testid="stExpander"], [data-testid="stTooltipIcon"], [data-testid="stTabs"] [role="tablist"], [data-testid="stSpinner"],
-  [data-testid="stElementToolbar"], .st-key-size_bar, .strip {display: none !important}
+  [data-testid="stElementToolbar"], .st-key-size_bar, .st-key-strip, .st-key-nav, .film, .on-screen {display: none !important}
+  [data-testid="stElementContainer"]:has(.paper-list) {display: block !important}
   [data-testid="stMainBlockContainer"] {padding: 0 !important; max-width: none !important}
   /* Browsers break ordinary blocks between pages properly, but overlap or stretch the flex boxes Streamlit uses. */
   html, body, #root, [data-testid="stAppViewContainer"], [data-testid="stMain"] {background: #fff !important}
@@ -352,9 +390,9 @@ def size_details(check, next_step, was=None):
         st.success(f"**Looks Good.** {how}")
         return
     big = check.error > 0
-    causes = (["The rectangle was in the wrong place: closer to or farther from the camera than the ball's path.",
+    causes = (["The reference object was in the wrong place: closer to or farther from the camera than the ball's path.",
                "The width or height you entered is wrong, or a corner is off."] if ss.method == "Angled View" else
-              [f"The ruler was in the wrong place: {'farther from' if big else 'closer to'} the camera than the ball's path.",
+              [f"The reference object was in the wrong place: {'farther from' if big else 'closer to'} the camera than the ball's path.",
                f"The real distance you entered is too {'large' if big else 'small'}, or a point is off."])
     causes.append("Step 3 picks up " + ("more than the ball. Narrow the color sliders." if big else
                                         "only part of the ball. Widen the color sliders."))
@@ -363,47 +401,147 @@ def size_details(check, next_step, was=None):
 
 
 # --------------------------------------------------------------------- steps
-def head_html(n, title, status):
+def head_html(n, title, status, reason=""):
     return (f'<div class="step"><span class="badge {status}">{n}</span><h2>{html.escape(title)}</h2>'
-            f'<span class="pill {status}">{STATUS[status]}</span></div>')
+            f'<span class="pill {status}">{STATUS[status]}</span></div>' + (f'<p class="reason">{html.escape(reason)}</p>' if reason else ""))
+
+
+def head_of(n, last=False):
+    """The heading of a step as it is now, or as it `last` was."""
+    return head_html(n, titles[n - 1], *(ss.get("status", {}).get(n, ("todo", "")) if last else state_of(n)))
+
+
+def flag(title, words, step, speed=False, here=False):
+    """Note something to check. `step` is where it can be fixed. `speed`: it can make the speeds wrong. `here`: that step
+    explains it already, so finish() does not have to."""
+    found = {"title": title, "words": words.replace("**", ""), "step": step, "speed": speed, "here": here}
+    issues.append(found)
+    return found
+
+
+def things():
+    """Everything to check, for the results. What can make the speeds wrong comes first."""
+    size = any(i["title"] == WRONG_SIZE for i in issues)  # then the ball size check says the same thing again
+    return sorted([i for i in run["setup"] if not (size and i["title"].startswith("The Ball Looks Too"))] + issues, key=lambda i: not i["speed"])
+
+
+def issues_at(n):
+    return [i for i in things() if i["step"] == n]
+
+
+def state_of(n):
+    """(status, reason) of a step. "Done" only if nothing needs attention."""
+    now, found = status.get(n, "todo"), issues_at(n)
+    if n == 5 and now == "done":
+        found = things()
+        if len(found) > 1:
+            return "check", f"{len(found)} things to check. Open the box below."
+    if now != "done" or not found:
+        return now, ""
+    return "check", ". ".join(i["title"] for i in found) + "."
+
+
+def go_to(n):
+    """Show a step. With all steps on the page, scroll to it."""
+    ss.update(step=n, went=ss.get("went", 0) + 1)
 
 
 def card(n):
     """A numbered step. Its heading shows the last known status until finish()."""
     box = page.container(border=True, key=f"card_{n}")
-    heads[n] = box.empty()
-    heads[n].html(head_html(n, titles[n - 1], ss.get("status", {}).get(n, "todo")))
+    heads[n], notes[n] = box.empty(), box.empty()
+    heads[n].html(head_of(n, last=True))
     return box
+
+
+def draw_notes(place, n):
+    """What other steps found that has to be fixed in this one."""
+    found = [i for i in issues_at(n) if not i["here"]]
+    if found:
+        with place.container():
+            for i in found:
+                st.warning(f"**{i['title']}.** {i['words']}")
 
 
 def finish():
     """Update all step headings, draw the steps that are not ready, and stop."""
-    for n, title in enumerate(titles, 1):
-        if n in (2, 3) and "video" in ss:
-            continue  # setup_steps draws these
+    for n in range(1, len(titles) + 1):
         if n not in heads:
             with card(n):
                 st.caption(WAITING[n])
-        heads[n].html(head_html(n, title, status.get(n, "todo")))
+        heads[n].html(head_of(n))
+        if status.get(n) == "done":
+            draw_notes(notes[n], n)
     ss.analyzed = bool(shots) and not drop_mode
     remember()
     draw_save_buttons()
-    if "video" not in ss:  # otherwise setup_steps draws it
-        with page:
-            draw_size_bar(st.container(key="size_bar").empty(), None, "Open a video in step 1")
-    draw_strip(status)
-    ss.status = dict(status)
+    ss.status = {n: state_of(n) for n in range(1, len(titles) + 1)}
+    look.html(step_look(ss.status))
+    draw_nav()
     give_file()
-    if later := globals().get("run", {}).get("search"):  # results that were ready came first
-        suggested_frames(later)
+    if run["look"] or run["search"] is not None:  # slow work that nobody has to wait for
+        if run["look"]:  # shown first. The search follows in the next run
+            memo("size_frames", (ss.file_id, capture_fps), size_samples)
+        else:
+            suggested_frames(run["search"])
         st.rerun()
     st.stop()
 
 
-def draw_strip(status):
-    strip.html('<div class="strip">' + "".join(
-        f'<span class="item {status.get(n, "todo")}"><span class="badge {status.get(n, "todo")}">'
-        f'{"✓" if status.get(n) == "done" else n}</span>{html.escape(t)}</span>' for n, t in enumerate(titles, 1)) + "</div>")
+def step_look(states):
+    """Styles for the marks at the step names, and for which steps are on the screen. When printing, all of them are."""
+    marks = {"done": ('"✓"', "Done", "background: var(--done-back); color: var(--done-text); border-color: var(--done-text)"),
+             "check": ('"!"', "Check this", "background: #F2B400; color: var(--dark); border-color: #F2B400"),
+             "current": ('""', "To do", "border-color: var(--ink)"), "todo": ('""', "Not ready yet", "opacity: .55")}
+    css = "".join(f".st-key-strip .st-key-go_{n} button::before {{content: {marks[s][0]}; content: {marks[s][0]} / \"{marks[s][1]}: \"; {marks[s][2]}}}" for n, (s, _) in states.items())
+    hide = [] if "video" in ss and run["ready"] and (ss.show_all or ss.step in SIZE_STEPS) else ['[data-testid="stLayoutWrapper"]:has(> .st-key-size_bar)']
+    if ss.show_all:
+        hide.append('[data-testid="stLayoutWrapper"]:has(> .st-key-nav)')
+    else:
+        css += f".st-key-go_{ss.step} button {{background: var(--chosen) !important; color: var(--ink) !important}} .st-key-go_{ss.step} button p {{font-weight: 700}}"
+        hide.append(f'[data-testid="stLayoutWrapper"]:has(> [class*="st-key-card_"]):not(:has(> .st-key-card_{ss.step}))')
+    return f'<span class="step-look"></span><style>{css} @media screen {{{", ".join(hide)} {{display: none}}}}</style>'
+
+
+def calibration_missing():
+    """What the calibration still needs."""
+    if ss.cal_size and tuple(ss.cal_size) != first_shape(ss.video)[::-1]:
+        return "Press Clear, then click the points again. The old ones are from a picture with another shape."
+    if ss.method == "Angled View":
+        left = 4 - len(ss.corners)
+        return (f"Click {left} {'more ' if left < 4 else ''}corner{'s' if left > 1 else ''} of the reference object." if left > 0 else
+                "Drag the corners onto the reference object. They do not form an upright rectangle yet.")
+    if len(ss.points) < 2:
+        return ("Choose Set Distance. Then click" if ss.cal_tool == "Set Vertical" else "Click") + (
+            " one more point" if ss.points else " two points") + " to set the distance."
+    return "Drag the two points farther apart."
+
+
+def missing(n):
+    """What a step still needs before the next one can be shown, or None."""
+    if n == 1:
+        return "Open a video, or try an example." if "video" not in ss else None if run["ready"] else "Answer the question about the camera."
+    if "video" not in ss or not run["ready"]:
+        return "Finish the Video step first."
+    if n == 2 or ss.geom is None:
+        return None if ss.geom else calibration_missing() if n == 2 else "Finish the Calibration step first."
+    if n == 3:
+        return None if ss.color_ok else "Click the ball to set its color."
+    if n == 4:
+        return None if "detections" in ss else f"Press {TRACK[drop_mode]} to find the {'ball' if drop_mode else 'shots'}."
+    return None if shots else "There are no shots to review yet."
+
+
+def draw_nav():
+    n = ss.step
+    with bottom:
+        st.button("Back", key="nav_back", icon=":material/arrow_back:", disabled=n == 1, on_click=go_to, args=(n - 1,))
+        last = n == len(titles)
+        need = None if last else missing(n)
+        st.html(f'<div class="nav-say">{"This is the last step." if last else f"""<span class="need">{html.escape(need)}</span>""" if need else ""}</div>',
+                width="stretch")
+        if not last:
+            st.button(f"Next: {titles[n]}", key="nav_next", type="primary", disabled=bool(need), on_click=go_to, args=(n + 1,))
 
 
 # ----------------------------------------------------------------- utilities
@@ -453,8 +591,29 @@ def discard(paths):
             os.remove(path)
 
 
+def setup_of(s, own, name):
+    """What another video could use again from this one, or None if it was not calibrated."""
+    if "video" not in s or geometry_of(s) is None:
+        return None
+    return copy.deepcopy({**{k: s[k] for k in SETUP}, "zone": own.get("zone"), "roi": own.get("roi"), "name": name, "shape": first_shape(s["video"])})
+
+
+def find_setup():
+    """The latest finished calibration with its color and boxes: of this mode, or else of the other one."""
+    if found := setup_of(ss, ss, ss.get("video_name")):
+        return found
+    if other := other_video():
+        shared = ss if shares_settings() else {**DEFAULTS, **ss.settings.get(settings_name(other[0]), {})}
+        # The search region is always separate, because a drop and a launch cross different parts of the picture.
+        own = {"zone": ss.own[other[0]].get("zone")}
+        if found := setup_of({**{k: shared[k] for k in SETUP}, "video": other[1]}, own, other[2]):
+            return found
+    return ss.get("last_setup")
+
+
 def close_video():
     """Forget the current mode's video and everything tied to it."""
+    ss.last_setup = find_setup()
     discard(ss.owned + (ss.offered["owned"] if ss.get("offered") else []))
     keep = shares_settings() and other_video() is not None
     for k in OWN + (() if keep else CALIBRATION + ("fps_choice",)):
@@ -464,24 +623,38 @@ def close_video():
     ss.carried = keep and bool(ss.points or ss.vertical or ss.corners)
 
 
-def fingerprint(path):
-    """Tells videos apart by their contents, so that a renamed or moved copy is still the same video."""
-    size = os.path.getsize(path)
-    with open(path, "rb") as f:
-        parts = f.read(1 << 20)
-        f.seek(max(0, size - (1 << 20)))
-        parts += f.read()
-    return f"{size}-{hashlib.sha256(parts).hexdigest()[:24]}"
-
-
 def use_video(video, name, mark, owned):
     close_video()
-    ss.update(video=video, video_name=name, file_id=mark, mark=mark, owned=owned)
+    last = ss.last_setup
+    ss.update(video=video, video_name=name, file_id=mark, mark=mark, owned=owned,
+              same_place=last if last and last["shape"] == first_shape(video) else None)
 
 
-def attach_video(video, owned):
+def answer_same_place(same):
+    """Reuse the last calibration, color and boxes, or start those steps fresh."""
+    last, ss.same_place = ss.same_place, None
+    ss.update(undo={}, redo={})
+    if same:
+        ss.update({k: last[k] for k in SETUP})
+        ss.update(zone=last["zone"], roi=last["roi"], carried=True, color_ok=True, recheck=[3] + [4] * bool(last["zone"]))
+        return
+    if shares_settings() and other_video():  # the other video keeps its calibration
+        stash()
+        ss.separate[ss.now] = True
+        ss.pop("fps_choice", None)
+    ss.update({k: copy.deepcopy(DEFAULTS[k]) for k in (*SETUP, "zone", "roi", "recheck", "color_ok", "carried")})
+
+
+def checked(n):
+    """The user looked at something that was reused, and it is right."""
+    if n == 2:
+        ss.carried = False
+    ss.recheck = [k for k in ss.recheck if k != n]
+
+
+def attach_video(video, owned=()):
     """Give an opened project its video back. Everything that was measured stays."""
-    ss.update(video=video, owned=owned, offered=None)
+    ss.update(video=video, owned=list(owned), offered=None)
 
 
 def video_facts(video):
@@ -493,7 +666,7 @@ def open_source(path, name, owned=()):
     owned = list(owned)
     try:
         with st.spinner("Reading the video…"):
-            video, mark = vid.open_video(path, temp_folder()), fingerprint(path)
+            video, mark = vid.open_video(path, temp_folder()), vid.fingerprint(path)
     except (vid.VideoError, OSError, cv2.error) as e:
         discard(owned)
         ss.open_error = f"**{name} could not be opened.** {e} Try exporting it again as .MOV or .MP4."
@@ -585,6 +758,7 @@ def sample_color(frame, point):
     ss.s = (max(30, int(s) - 80), 255)
     ss.v = (max(30, int(v) - 90), 255)
     ss.frame_used = True
+    checked(3)
 
 
 # --------------------------------------------------------------- calibration
@@ -724,29 +898,69 @@ def project_file(live):
     return project.save(keep, datetime.datetime.now().isoformat(timespec="minutes"), VERSION)
 
 
-def use_project(p):
-    """Replace all current work with a project's."""
-    state = p["state"]
-    for owned in [ss.owned] + [own.get("owned", []) for own in ss.own.values()]:
-        discard(owned)
+def take_work():
+    """All current work of both modes, to put back later."""
+    stash()
+    return {"now": ss.now, "own": ss.own, "settings": ss.settings, "separate": ss.separate, "last_setup": ss.get("last_setup"),
+            "extra": {k: ss[k] for k in EXTRA if k in ss}, "memos": {k: ss[k] for k in list(ss) if k.startswith("memo_")}}
+
+
+def put_work(work):
+    """Show this work instead of the current one."""
     dynamic = ("memo_", "auto_", "release_", "flight_", "view_", "rejected_", "path_")
     for k in list(ss):
         if k in {*DEFAULTS, *OWN, *SHARED, *EXTRA} or k.startswith(dynamic) or k in (
                 "status", "shown", "note_stale", "geom", "size_check", "size_was", "size_change"):
             del ss[k]
     known = {k: copy.deepcopy(v) for k, v in DEFAULTS.items()}
-    known.update({k: v for k, v in state["extra"].items() if k in EXTRA})
+    known.update({k: v for k, v in work["extra"].items() if k in EXTRA})
     ss.update(known)
-    ss.own = {m: {k: v for k, v in own.items() if k in OWN and k not in NOT_SAVED} for m, own in state["own"].items() if m in MODES}
-    ss.settings = {m: {k: v for k, v in s.items() if k in SHARED} for m, s in state["settings"].items()}
-    ss.separate = {m: bool(v) for m, v in state["separate"].items() if m in MODES}
-    for m, made in state["previews"].items():
-        ss[f"memo_{m}_previews"] = made
+    ss.own, ss.last_setup = work["own"], work.get("last_setup")
+    ss.settings = {m: {k: v for k, v in s.items() if k in SHARED} for m, s in work["settings"].items()}
+    ss.separate = {m: bool(v) for m, v in work["separate"].items() if m in MODES}
+    ss.update(work.get("memos", {}))
+    restore(work["now"])
+    ss.mode = work["now"]
+    ss.went = ss.get("went", 0) + 1
+
+
+def work_in(p):
+    """The work in a project file."""
+    state = p["state"]
+    own = {m: {k: v for k, v in o.items() if k in OWN and k not in NOT_SAVED} for m, o in state["own"].items() if m in MODES}
+    for o in own.values():
+        o["step"] = 5 if "detections" in o else 1  # start with the results
+    return {**state, "own": own, "memos": {f"memo_{m}_previews": made for m, made in state["previews"].items()}}
+
+
+def use_project(p):
+    """Replace all current work with a project's."""
+    for owned in [ss.owned] + [own.get("owned", []) for own in ss.own.values()]:
+        discard(owned)
+    put_work(work_in(p))
     ss.settings_turn = ss.get("settings_turn", 0) + 1  # a settings file still in the sidebar must not be applied on top
-    restore(state["now"])
-    ss.mode = state["now"]
     when = datetime.datetime.fromisoformat(p["saved"])
     ss.project_note = ("success", f"Opened **{p['name']}**, saved {when:%B} {when.day}, {when.year}.")
+
+
+def open_example():
+    """Show the example. The user's own work is put aside, and comes back when it is closed."""
+    try:
+        video = vid.open_video(str(EXAMPLE / "example.mp4"))
+        work = work_in(project.load((EXAMPLE / "example.launchlab").read_bytes()))
+    except (vid.VideoError, OSError, ValueError, cv2.error) as e:
+        ss.open_error = f"**The example could not be opened.** {e}"
+        return
+    ss.update(open_error=None, project_note=None, project_waiting=None)
+    ss.mine = take_work()
+    put_work(work)
+    attach_video(video)
+
+
+def close_example():
+    work, ss.mine = ss.mine, None
+    put_work(work)
+    ss.project_note = None
 
 
 def read_project():
@@ -754,6 +968,8 @@ def read_project():
     chosen = ss.get(f"project_file_{ss.project_turn}")
     if chosen is None:
         return
+    if ss.get("mine"):
+        close_example()
     ss.project_turn += 1  # empties the button, so that the same file can be opened again
     ss.project_waiting = None
     try:
@@ -845,7 +1061,7 @@ def shared_problems(shots, grades, capture_fps, window):
             wide = np.median([s.size_in for s, _ in hit])
             near = wide > tr.BALL_IN
             text = (f"**The ball looks {wide:.1f} in wide instead of {tr.BALL_IN} in {who}**, so speeds may read about "
-                    f"{abs(wide / tr.BALL_IN / tr.LOOKS - 1):.0%} too {'high' if near else 'low'}. Most likely the ruler (or other object) in "
+                    f"{abs(wide / tr.BALL_IN / tr.LOOKS - 1):.0%} too {'high' if near else 'low'}. Most likely the reference object in "
                     f"step 2 was in the wrong place: {'farther from' if near else 'closer to'} the camera than the balls fly. Hold it where they fly."
                     + ("" if near else " A mask in step 3 that cuts off the ball's edge can also cause this."))
         elif kind == "differ":
@@ -926,7 +1142,7 @@ def count_problem(want, count):
     if not want or count == want:
         return None
     return (f"**You launched {want} ball{'' if want == 1 else 's'}, but {count} {'is' if count == 1 else 'are'} counted.** "
-            + ("Look in the Rejected tab for missed shots, and check that no two shots were joined into one." if count < want else
+            + ("Look in the Rejected tab of step 5 for missed shots, and check in step 6 that no two shots were joined into one." if count < want else
                "Look for bounces or stray balls counted as shots, and exclude them in step 6. A launch zone can prevent this."))
 
 
@@ -935,12 +1151,11 @@ def in_line_key(s):
 
 
 def place_problem(s):
-    """A warning if the user has not confirmed where the ruler or the rectangle was."""
+    """A warning if the user has not confirmed where the reference object was."""
     if s[in_line_key(s)]:
         return None
-    thing = "rectangle" if s["method"] == "Angled View" else "ruler"
-    return (f"**The {thing}'s place is not confirmed.** If it was closer to the camera than the ball's path, or farther away, all speeds "
-            f"are wrong. If it was in line, check the box in step 4.")
+    return ("**The reference object's place is not confirmed.** If it was closer to the camera than the ball's path, or farther away, all speeds "
+            "are wrong. If it was in line, check the box in step 4.")
 
 
 def camera_problem(ref, stills, ppi):
@@ -1018,10 +1233,10 @@ def report_setup(s, geom, capture_fps):
     full, angled = 1 / video.scale, s["method"] == "Angled View"
     box = lambda b: "None" if not b else f"{b[0] * full:.0f}, {b[1] * full:.0f} to {b[2] * full:.0f}, {b[3] * full:.0f} px"
     rows = [("Method", s["method"]),
-            ("Reference", f"Rectangle, {s['rect_w']:g} × {s['rect_h']:g} in" if angled else f"Two points, {s['inches']:g} in apart"),
+            ("Reference Object", f"{s['rect_w']:g} × {s['rect_h']:g} in" if angled else f"{s['inches']:g} in between the points"),
             ("In Line With the Path", "Confirmed" if s[in_line_key(s)] else "Not confirmed"),
-            ("Scale", f"{geom.ppi * full:.2f} pixels per inch" + (" at the rectangle's center" if angled else "")),
-            ("Camera Tilt", "Included in the rectangle" if angled else f"{abs(geom.tilt):.1f}°, corrected" if geom.tilt else "Not set"),
+            ("Scale", f"{geom.ppi * full:.2f} pixels per inch" + (" at the reference object's center" if angled else "")),
+            ("Camera Tilt", "Included in the calibration" if angled else f"{abs(geom.tilt):.1f}°, corrected" if geom.tilt else "Not set"),
             ("Capture Rate", f"{capture_fps:g} fps"), ("Video", video_facts(video))]
     check, last = None, s.get("size_last")
     now = (s["file_id"], *zip(s["h"], s["s"], s["v"]), s["kernel"], s["roi"])
@@ -1138,11 +1353,12 @@ def draw_save_buttons():
     """Fill in the save buttons, at the very end of each run of the whole page."""
     with project_line:
         save_button("save_project", "Save Project",
+                    "This is the example. Close it to save your own work." if example else
                     None if any("video" in own for own in ss.live["own"].values()) else "Open a video first.")
     with report_line:
         report_button("save_report")
     with settings_line:
-        save_button("save_settings", "Save Settings", None if "video" in ss else "Open a video first.")
+        save_button("save_settings", "Save Settings", "This is the example." if example else None if "video" in ss else "Open a video first.")
 
 
 # -------------------------------------------------------------------- charts
@@ -1174,10 +1390,9 @@ def per_shot_chart(numbers, values, errors, levels, unit, name, axis):
         fig.add_hrect(y0=mean - sd, y1=mean + sd, fillcolor=POLLEN, opacity=0.16, line_width=0, layer="below",
                       showlegend=True, name="± 1 Standard Deviation")
     fig.add_hline(y=mean, line=dict(color=NEUTRAL, width=1.5, dash="6px,4px"), showlegend=True, name=f"Average: {mean:.1f}{unit}")
-    style(fig, "Shot Number", f"{name} ({axis})", 360)
+    style(fig, "Shot Number", f"{name} ({axis})", 316)
     fig.update_xaxes(type="linear", tickmode="linear", tick0=0, dtick=10, tickangle=0)
-    fig.update_layout(showlegend=True, margin=dict(l=58, r=10, t=54, b=45),
-                      legend=dict(orientation="h", x=0, y=1.02, yanchor="bottom", font_size=11.5, itemclick=False, itemdoubleclick=False))
+    fig.update_layout(margin=dict(l=58, r=10, t=10, b=45))
     sd = values.std(ddof=1) if len(values) > 1 else 0
     _, _, low, high = review.limits_of([0], [*values, mean - sd, mean + sd], 0.12)
     return fig, [min(numbers) - 0.6, max(numbers) + 0.6, low, high]
@@ -1207,7 +1422,6 @@ def trajectory_chart(shots, numbers, selected, model):
         line(shot.curve(model), "Full Flight, Used for Speed and Angle" if whole else "Used for Speed and Angle",
              f"Shot {selected}, used for speed and angle", color=AMBER, width=3)
     style(fig, "Distance from first clear point (ft)", "Height (ft)", 450)
-    fig.update_layout(showlegend=True, margin_t=34, legend=dict(orientation="h", x=0, y=1.02, yanchor="bottom", itemclick=False, itemdoubleclick=False))
     everything = np.array([[x, y] for d in fig.data for x, y in zip(d.x, d.y)], float)
     return fig, review.limits_of(*everything.T)
 
@@ -1265,7 +1479,8 @@ def draw_shot(frame, shot, model, geom, deleted, box, upto=None, asked=None):
 
 # ===================================================================== page
 with st.sidebar:
-    mode = st.radio("Mode", MODES, key="mode", on_change=switch_mode,
+    example = bool(ss.get("mine"))  # the example is open, and the user's own work waits
+    mode = st.radio("Mode", MODES, key="mode", on_change=switch_mode, disabled=example,
                     help="Launch Analyzer measures shots. Drop Test checks your setup: film a ball dropped from rest, and the "
                          "app compares its acceleration with gravity. Each mode keeps its own video and results.")
     st.subheader("Save & Open")
@@ -1293,24 +1508,45 @@ with st.sidebar:
                             "with another video. No tracking or results.")
         loaded = row(st, "load_settings", "Restores the calibration, color, boxes and frame rate from a settings file, old ones "
                      "included. Only reuse a calibration if the camera has not moved.").file_uploader(
-            "Load Settings", type="json", key=f"settings_file_{ss.settings_turn}", label_visibility="collapsed")
+            "Load Settings", type="json", key=f"settings_file_{ss.settings_turn}", label_visibility="collapsed", disabled=example)
+        loaded = None if example else loaded
         reapply = loaded is not None and st.button("Apply Settings Again", width="stretch")
         settings_note = st.container()
         if loaded and "video" not in ss:
             settings_note.caption("These settings will be applied once a video is open.")
 drop_mode = mode == DROP
-titles, heads, status = STEPS[mode], {}, {1: "current"}
+titles, heads, notes, status, issues = STEPS[mode], {}, {}, {1: "current"}, []
+# What this run of the page still has to do. "ready": the first step is complete. "setup": what steps 2 and 3
+# found to check. "look", "search": slow work for the end. "again": the whole page has to be drawn again.
+run = {"whole_page": True, "ready": False, "setup": [], "look": False, "search": None, "again": False}
 shots = []
+ss.step = min(ss.step, len(titles))
 
-st.html('<div class="brand"><h1>Pollen LaunchLab</h1><p>Wiffle Ball Launch Analyzer</p></div>')
-name_slot = st.empty()
-name_slot.html(f'<div class="now"><b>{mode}</b> · ' + (f'Current Video: <b>{html.escape(ss.video_name)}</b>'
-                                                       if "video" in ss else "No video open yet") + "</div>")
-# The strip and the note are drawn at once as they last were, so that the page below never jumps while it is redrawn.
-strip = st.empty()
-draw_strip(ss.get("status", status))
+with st.container(key="top", gap="small"):
+    st.html('<div class="brand"><h1>Pollen LaunchLab</h1><p>Wiffle Ball Launch Analyzer</p><p class="purpose">Film your robot\'s launcher and measure '
+            'how fast, at what angle, and how consistently it shoots.</p></div>')
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.html(f'<div class="now"><b>{mode}</b> · ' + (f'Current Video: <b>{html.escape(ss.video_name)}</b>'
+                                                        if "video" in ss else "No video open yet") + "</div>", width="stretch")
+        st.toggle("Show All Steps", key="show_all", help="Off: one step at a time. On: all steps on one page.")
+    if example:
+        told, closer = st.columns([5, 1.35], gap="small", vertical_alignment="center")
+        told.info("**This is an example.** Its video is drawn by a computer. Click through the steps and try anything: your own work is not changed.")
+        closer.button("Close Example", key="close_example", on_click=close_example, width="stretch")
+strip = st.container(key="strip", horizontal=True)
+with strip:
+    if example:
+        st.html('<span class="tag yellow">Example</span>', width="content")
+    for n, title in enumerate(titles, 1):
+        st.button(f"{n}\\. {title}", key=f"go_{n}", type="tertiary", on_click=go_to, args=(n,))
+look = st.empty()  # drawn at once as it last was, so that the page below never jumps while it is redrawn
+run["ready"] = "video" in ss and not ss.same_place
+look.html(step_look(ss.get("status", {1: ("current", "")})))
+review.scroll_to("scroll_to_step", ss.step, ss.get("went", 0))
 note_slot = st.empty()
+working = st.container(key="working")  # says what the app is doing, whichever step is on the screen
 page = st.container()  # cards are always placed here, even when drawn from inside another card
+bottom = st.container(key="nav", horizontal=True)
 
 
 def drop_note(capture_fps=None, geom=None):
@@ -1330,15 +1566,57 @@ def drop_note(capture_fps=None, geom=None):
 
 drop_note()
 
+
+def film_guide():
+    """How to film, with a picture."""
+    a, b = st.columns([6, 5], gap="medium", vertical_alignment="center")
+    first = ("Fit the whole fall in view, 4 feet or more, and let go of the ball without a push." if drop_mode else
+             "Fit the launcher and the whole arc in view.")
+    a.html('<div class="film"><ul>' + "".join(f"<li><span>{t}</span></li>" for t in (
+        "Put the camera on a tripod, facing the side of the ball's path.", first, "Film at 240 fps if you can.",
+        "Hold a reference object in line with the ball's path for a few seconds, then take it away.", "Don't move the camera.")) + "</ul></div>")
+    with b:
+        review.drawing("film_picture", film_picture(drop_mode))
+
+
+def film_picture(drop):
+    """The camera on its tripod, and in front of it the ball's path with the reference object."""
+    ball = lambda x, y: f'<circle cx="{x}" cy="{y}" r="5" fill="{POLLEN}" stroke="{AMBER}"/>'
+    if drop:
+        path = '<path class="line" d="M180 24 V128" stroke-width="2" stroke-dasharray="6 5"/><path class="line" d="M174 120 L180 129 L186 120" stroke-width="2"/>'
+        things_ = path + ball(180, 24) + ball(180, 60) + ball(180, 100) + '<text class="ink" x="192" y="40">Ball falls</text>'
+        bar = '<rect class="paper" x="232" y="50" width="11" height="76" rx="1.5" stroke-width="1.5"/>' + "".join(
+            f'<path d="M232 {y} h5" stroke="currentColor"/>' for y in range(58, 124, 8)) + '<text class="ink" x="250" y="92">Reference object</text>'
+    else:
+        path = '<path class="line" d="M62 86 Q170 -36 292 124" stroke-width="2" stroke-dasharray="6 5"/>'
+        things_ = path + ball(110, 45) + ball(172, 26) + ball(240, 60) + (
+            '<path class="ink" d="M34 108 h38 v20 h-38 z"/><path class="ink" d="M40 106 L58 80 L68 87 L52 110 z"/><text class="ink" x="28" y="146">Launcher</text>'
+            '<text class="ink" x="250" y="48">Ball\'s path</text>')
+        bar = '<rect class="paper" x="136" y="78" width="80" height="11" rx="1.5" stroke-width="1.5"/>' + "".join(
+            f'<path d="M{x} 78 v5" stroke="currentColor"/>' for x in range(144, 214, 8)) + '<text class="ink" x="133" y="106">Reference object</text>'
+    camera = ('<path class="ink" d="M180 158 L22 12 H338 Z" opacity=".06"/><path class="line" d="M8 129 H352" stroke-width="1.5"/>'
+              '<path d="M180 172 L160 212 M180 172 L200 212 M180 172 V212" stroke="currentColor" stroke-width="3" fill="none"/>'
+              '<rect class="ink" x="163" y="150" width="34" height="23" rx="4"/><rect class="ink" x="172" y="145" width="16" height="7" rx="2"/>'
+              '<text class="ink" x="206" y="172">Camera on a tripod</text>')
+    return ('<div class="scene" style="color: var(--ink)"><svg role="img" aria-label="A camera on a tripod faces the side of the ball\'s path. The reference object '
+            f'is in line with the path." viewBox="0 0 360 218" font-family="system-ui, sans-serif" font-size="12.5">{camera}{things_}{bar}</svg></div>')
+
+
 # 1 ------------------------------------------------------------------- video
 with card(1):
+    if "video" not in ss:
+        st.html('<div class="three"><span><b>1.</b>Film from the side.</span><span><b>2.</b>Set the scale and ball color.</span>'
+                '<span><b>3.</b>Get your results.</span></div>')
     left, right = st.columns([5, 2], gap="medium")
     with left:
-        turn = ss.setdefault("upload_turn", 0)  # a new key empties the uploader, which frees its memory
-        upload = st.file_uploader(("Replace Video" if ss.video.path else "Open the Project's Video") if "video" in ss else "Video", type=VIDEO_TYPES,
-                                  key=f"upload_{ss.now}_{turn}",
-                                  help="A side-on clip, up to 2 GB. Use the original from the phone, not a shared or "
-                                       "edited copy. Each mode has its own video.")
+        turn, upload = ss.setdefault("upload_turn", 0), None  # a new key empties the uploader, which frees its memory
+        if example:
+            st.write("This step is where you open a video.")
+        else:
+            upload = st.file_uploader(("Replace Video" if ss.video.path else "Open the Project's Video") if "video" in ss else "Video", type=VIDEO_TYPES,
+                                      key=f"upload_{ss.now}_{turn}",
+                                      help="A clip filmed from the side, up to 2 GB. Use the original from the phone, not a shared or "
+                                           "edited copy. Each mode has its own video. Your video stays on this computer.")
         if upload is not None:
             ss.open_error = None
             open_upload(upload)
@@ -1347,7 +1625,7 @@ with card(1):
                 ctx.uploaded_file_mgr.remove_file(ctx.session_id, upload.file_id)
             ss.upload_turn += 1
             st.rerun()
-        if runs_locally():
+        if runs_locally() and not example:
             with st.expander("Open From This Computer"):
                 st.caption("Best for large files. The video is read from where it is, without uploading or copying it. The "
                            "original is never changed.")
@@ -1364,11 +1642,25 @@ with card(1):
                     st.rerun()
         if ss.open_error:
             st.error(ss.open_error)
+    if not example:
+        with right:
+            st.html('<span class="field on-screen">No video yet?</span>' if "video" not in ss else '<span class="field on-screen">New to the app?</span>')
+            st.button("Try an Example", on_click=open_example, width="stretch", help="Opens a finished sample with a drawn video, so you can see the "
+                      "results and click through each step. Your own work is kept, and comes back when you close the example.")
     if "video" not in ss:
-        left.info("Welcome! Open a video to begin. " + (
-            "Film a ball dropped from rest, ideally falling 4 feet or more." if drop_mode else
-            "Film with the phone still, bright light, and the ball crossing the frame.") + " Your video stays on this computer."
-            + (" Or open a saved project from the sidebar."), icon="👋")
+        st.subheader("How to Film", anchor=False)
+        film_guide()
+        st.caption("Your video stays on this computer. To continue earlier work, press Open Project in the sidebar.")
+        finish()
+    with st.expander("How to Film"):
+        film_guide()
+    if ss.same_place:
+        with left:
+            st.info(f"**Is the camera in the same place as last time?** That was for **{ss.same_place['name']}**. If so, you can use its calibration, "
+                    "ball color and launch zone again.")
+            choices = st.container(horizontal=True)
+            choices.button("Yes, Same Place", type="primary", on_click=answer_same_place, args=(True,))
+            choices.button("No, Start Fresh", on_click=answer_same_place, args=(False,))
         finish()
     video = ss.video
     if ss.get("offered"):
@@ -1396,7 +1688,7 @@ with card(1):
             choices.button("Open as a New Video", on_click=answer, args=("new",), help="Closes this mode's saved results and starts "
                            "over with the video you chose.")
     elif not video.path:
-        left.info(f"**The results below come from your project.** To see pictures, track again or make an overlay video, open "
+        left.info(f"**Your results are ready in step 5.** To see pictures, track again or make an overlay video, open "
                   f"**{ss.video_name}** ({video_facts(video)}) here.", icon="🎞️")
     if "fps_choice" not in ss:
         guess = video.tagged_fps or video.fps
@@ -1426,10 +1718,12 @@ with card(1):
     left.markdown(f"**{'Detected' if video.path else 'Saved Details'}: {video.fps:.4g} fps playback**, {video.frames} frames, {video.width}×{video.height}"
                   + (", variable frame rate" if timing.variable else "")
                   + (", converted with FFmpeg" if video.converted else "") + ".")
-    left.caption(f"Confirm the capture rate on the right. The clip covers {timing.t[-1]:.2f} s of real time, using "
+    left.markdown("Check that the capture rate on the right is how you filmed.")
+    left.caption(f"The clip covers {timing.t[-1]:.2f} s of real time, using "
                  + ("the file's timestamps." if timing.source == "timestamps" else f"even spacing at {capture_fps:g} fps."))
     for w in timing.warnings:
         st.warning(w)
+        flag("The Video's Timing Looks Uneven", w, 1, speed=True, here=True)
     if other_video():
         other_mode, other, other_name = other_video()
         differences = []
@@ -1438,6 +1732,8 @@ with card(1):
         if (other.width, other.height) != (video.width, video.height):
             differences.append(f"resolution ({video.width}×{video.height} here, {other.width}×{other.height} there)")
         if differences:
+            flag(f"This Video Differs From the One in {other_mode}", "They differ in " + " and ".join(differences) + ". Check the frame rate and calibration.",
+                 1, speed=shares_settings(), here=True)
             st.warning(f"**This video differs from the one in {other_mode}** ({other_name}): " + " and ".join(differences)
                        + ". " + ("They share one frame rate and calibration, which may be wrong for one of them. Turn on "
                                  "**Use Separate Settings for This Video** if they were filmed differently."
@@ -1448,7 +1744,7 @@ with card(1):
                                   "constant": "Even spacing"}.get,
                      help="How the time of each frame is found. Keep Automatic unless speeds look wrong. File timestamps "
                           "suits clips with an uneven frame rate. Even spacing suits slowed-down clips.")
-        if st.button("Remove Video", help="Closes this mode's video and clears its tracking and results. Your original file "
+        if not example and st.button("Remove Video", help="Closes this mode's video and clears its tracking and results. Your original file "
                      "is not deleted."):
             close_video()
             st.rerun()
@@ -1480,7 +1776,7 @@ def current_geometry(place):
             except ValueError as e:
                 st.error(str(e))
                 return None
-            st.success(f"Scale: {geom.ppi * full:.2f} pixels per inch at the rectangle's center.")
+            st.success(f"Scale: {geom.ppi * full:.2f} pixels per inch at the reference object's center.")
             return geom
         if len(ss.vertical) == 2:
             if np.hypot(*np.subtract(*ss.vertical)) < 20:
@@ -1490,6 +1786,7 @@ def current_geometry(place):
                 st.success(f"Camera tilt: {abs(tilt):.1f}°, corrected.")
                 if abs(tilt) > 20:
                     st.warning("That is a large tilt. Check the vertical points.")
+                    note("Large Camera Tilt", "The two vertical points are far from upright. Check them.", speed=False)
         if len(ss.points) < 2:
             st.info(f"{len(ss.points)} of 2 distance points set.")
             return None
@@ -1500,8 +1797,14 @@ def current_geometry(place):
         geom = geometry_of(ss)
         st.success(f"Scale: {geom.ppi * full:.2f} pixels per inch.")
         if px_dist < 100:
-            st.warning("The points are close together, so small click errors matter. Use a longer reference if you can.")
+            note("The Distance Points Are Close Together", "Small click errors matter more then. Use a longer reference object if you can.")
+            st.warning("The points are close together, so small click errors matter. Use a longer reference object if you can.")
         return geom
+
+
+def note(title, words, step=2, speed=True):
+    """Something that steps 2 and 3 found and explain."""
+    run["setup"].append({"title": title, "words": words, "step": step, "speed": speed, "here": True})
 
 
 def size_samples():
@@ -1532,6 +1835,8 @@ def moving_balls():
         parts = memo("size_tracked", (key, capture_fps),
                      lambda: [tr.moving_blobs(a, b) for a, b in zip(ss.detections, ss.detections[apart:])])
     else:
+        if run["look"] or run["again"]:
+            return np.empty((0, tr.COLUMNS))  # finish() looks at the video first
         with st.spinner("Looking for the ball in a few frames…"):
             pairs = memo("size_frames", (ss.file_id, capture_fps), size_samples)
             parts = memo("size_sampled", (key, capture_fps), lambda: [
@@ -1578,8 +1883,7 @@ def size_next_step(geom):
 
 
 def place_pictures(angled):
-    """The camera, the ball's path and the ruler (or rectangle) from above: once right, and twice wrong."""
-    thing = "Rectangle" if angled else "Ruler"
+    """The camera, the ball's path and the reference object from above: once right, and twice wrong."""
 
     def one(kind, y, title, words):
         # The colors come from the page's CSS, so they change together with its theme.
@@ -1597,21 +1901,18 @@ def place_pictures(angled):
             f'<text x="8" y="{38 if y == 50 else 68}">Ball’s path</text></g></svg>')
         return f'<figure class="{kind}">{drawing}<figcaption><b>{title}</b>{words}</figcaption></figure>'
 
-    return ('<div class="where">' + one("yes", 50, "✓ Correct", f"{thing} in line with the path")
-            + one("no", 86, "✗ Wrong", f"{thing} in front of the path") + one("no", 20, "✗ Wrong", f"{thing} behind the path") + "</div>")
+    return ('<div class="where">' + one("yes", 50, "✓ Correct", "Object in line with the path")
+            + one("no", 86, "✗ Wrong", "Object in front of the path") + one("no", 20, "✗ Wrong", "Object behind the path") + "</div>")
 
 
 def place_help(angled):
-    """Where to hold the ruler. Always shown, because it is the most common cause of wrong speeds."""
+    """Where to hold the reference object. Always shown, because it is the most common cause of wrong speeds."""
     a, b = st.columns([5, 7], gap="medium", vertical_alignment="center")
-    if angled:
-        a.markdown("**Use an upright rectangle of known size, like a board or a door frame, standing where the ball flies.** It must be in "
-                   "line with the ball's path. If it's closer or farther away, your speeds will be wrong.")
-    else:
-        a.markdown("**Use something of known length, like a yardstick, held where the ball flies.** It must be the same distance from the "
-                   "camera as the ball. If it's closer or farther away, your speeds will be wrong.")
-    a.caption(f"**Tip:** Film the {'rectangle' if angled else 'ruler'} for a few seconds at the start of your video, then take it away and "
-              "launch without moving the camera.")
+    kind = "Your reference object must be an upright rectangle" if angled else "Use a reference object of known length"
+    a.markdown(f"**The reference object must be in line with the ball's path.** If it's closer to the camera or farther away, your speeds will be "
+               f"wrong. {kind}, such as {'a door frame' if angled else 'a yardstick'} or a board you've measured.",
+               help="Film it for a few seconds at the start of your video, held where the ball flies. Then take it away and launch without moving the "
+                    "camera.")
     with b:
         review.drawing("place_pictures", place_pictures(angled))
     b.caption("Seen from above.")
@@ -1622,43 +1923,46 @@ def move_frame(by):
     ss.cal_frame = 1 if by is None else min(max(1, ss.get("cal_frame", 1) + by), ss.video.frames)
 
 
-def calibration_card():
+def calibration_card(heads, notes):
     box = st.container(border=True, key="card_2")
     with box:
-        head = st.empty()
-        head.html(head_html(2, titles[1], "current"))
+        head, tips = st.empty(), st.empty()
+        heads[2], notes[2] = head, tips
+        head.html(head_of(2, last=True))
+        ask = st.empty()
         place_help(ss.method == "Angled View")
         img_col, ctl_col = st.columns([5, 2], gap="medium")
         with ctl_col:
             st.segmented_control("Method", ["Side View", "Angled View"], key="method", required=True,
                                  help="Side View: the camera looks straight across the flight. Angled View: the camera is off "
-                                      "to one side, and you have an upright rectangle in the ball's path to click.")
+                                      "to one side, and the reference object is an upright rectangle, so you can click its corners.")
             angled = ss.method == "Angled View"
             if angled:
                 n = len(ss.corners)
-                st.write("Move the slider to a frame that shows the rectangle. Then click its 4 corners.")
-                st.markdown(f"**Next: click the {tr.CORNERS[n].lower()} corner.**" if n < 4 else
-                            "All 4 corners are set. Drag a corner to adjust it.")
+                st.markdown(f"**Click the {tr.CORNERS[n].lower()} corner of the reference object.**" if n < 4 else
+                            "All 4 corners are set. Drag a corner to adjust it.",
+                            help="First move the slider to a frame that shows it clearly. Then click its 4 corners in this order: "
+                                 + ", ".join(c.lower() for c in tr.CORNERS) + ".")
                 a, b = st.columns(2)
                 a.number_input("Width (in)", 1.0, 1200.0, step=0.5, key="rect_w",
-                               help="Real width of the rectangle. Raise it if distances come out too small, lower it if too "
+                               help="Real width of the reference object. Raise it if distances come out too small, lower it if too "
                                     "large. Measure it rather than guessing.")
                 b.number_input("Height (in)", 1.0, 1200.0, step=0.5, key="rect_h",
-                               help="Real height of the rectangle. An error here changes the launch angle as well as the "
+                               help="Real height of the reference object. An error here changes the launch angle as well as the "
                                     "speed.")
             else:
-                st.segmented_control("Clicks on the picture", ["Set Distance", "Set Vertical"], key="cal_tool", required=True,
+                st.segmented_control("Click the picture to", ["Set Distance", "Set Vertical"], key="cal_tool", required=True,
                                      help="Set Distance gives the scale and is required. Set Vertical is optional and corrects "
                                           "a tilted camera.")
                 if ss.cal_tool == "Set Distance":
-                    st.write("Move the slider to a frame that shows the ruler. Then click two points on it, as far apart as you "
-                             "can. Drag a point to adjust it.")
+                    st.markdown("**Click two points on the reference object.**", help="First move the slider to a frame that shows it clearly. Click two "
+                                "points as far apart as you can, then enter the real distance between them. Drag a point to adjust it.")
                     st.number_input("Real distance (inches)", 0.1, 1200.0, step=0.5, key="inches",
                                     help="The measured distance between your two points. Doubling it doubles every speed. A "
                                          "longer distance makes click errors matter less.")
                 else:
-                    st.write("Click the top and bottom of something truly vertical, such as a plumb line or door frame. Drag a "
-                             "point to adjust it.")
+                    st.markdown("**Click the top and bottom of something truly vertical.**", help="For example a plumb line or a door frame. Drag a "
+                                "point to adjust it.")
             row = st.container(horizontal=True, gap="small")
             row.button("Undo", disabled=not ss.undo.get(ss.method), on_click=cal_step, args=(ss.undo, ss.redo))
             row.button("Redo", disabled=not ss.redo.get(ss.method), on_click=cal_step, args=(ss.redo, ss.undo))
@@ -1671,9 +1975,9 @@ def calibration_card():
 
             row.button("Clear", disabled=not any(cal_state().values()), on_click=clear)
         with img_col:
-            thing, second = "rectangle" if angled else "ruler", max(1, round(video.fps))
-            cal_frame = st.slider(f"Frame That Shows the {thing.title()}", 1, video.frames, key="cal_frame",
-                                  help=f"The frame to click on. Pick one where the {thing} is sharp and easy to see.")
+            second = max(1, round(video.fps))
+            cal_frame = st.slider("Calibration Frame", 1, video.frames, key="cal_frame",
+                                  help="The frame to click on. Pick one where the reference object is sharp and easy to see.")
             steps = st.container(horizontal=True, gap="small", key="frame_steps")
             for words, by in (("Start of Video", None), ("− 1 Second", -second), ("− 1 Frame", -1), ("+ 1 Frame", 1), ("+ 1 Second", second)):
                 steps.button(words, key=f"step_{words}", on_click=move_frame, args=(by,),
@@ -1694,12 +1998,15 @@ def calibration_card():
                        fixed=[] if angled or not fits else [{"points": ss[other], "label": other_label}])
         geom = current_geometry(ctl_col)
         if ss.carried and geom:
-            st.info("This video uses the calibration shared with your other video. Check that the markers still line up, and "
-                    "drag them if not.")
+            with ask.container(horizontal=True, vertical_alignment="center"):
+                st.info("**These points are from your last video.** Check below that they are still in the right place, and drag them if not.", width="stretch")
+                st.button("They Line Up", type="primary", on_click=checked, args=(2,))
+            note("Check That the Points Still Line Up", "They are from your last video.")
         if geom:
             ball_px = tr.BALL_IN * geom.ppi
             if ball_px < 8:
                 st.warning(f"The ball is only about {ball_px * full:.0f} pixels wide. Film closer for reliable results.")
+                note("The Ball Looks Small", f"It is only about {ball_px * full:.0f} pixels wide. Film closer for reliable results.")
             first = frame_or_none(video, 0) if video.path else None
             if ss.cal_ref is not None and first is not None:
                 shift = memo("first_shift", (ss.file_id, ss.cal_ref.tobytes()),
@@ -1707,11 +2014,10 @@ def calibration_card():
                 if shift is not None and shift > MOVED_PX:
                     st.warning("**The camera has moved.** This video's first frame does not line up with the picture you "
                                "calibrated on. Please calibrate again.")
+                    note("The Camera Has Moved", "This video's first frame does not line up with the picture you calibrated on. Please calibrate again.")
                 elif shift is None and (loaded or ss.carried):
                     st.caption("This video could not be compared with the picture used for calibration. Check that the "
                                "markers above still line up.")
-            st.caption("**Ball size check:** see the *Ball Size* bar at the top of the page, or step 3.")
-            head.html(head_html(2, titles[1], "done"))
     return geom
 
 
@@ -1729,19 +2035,22 @@ def frame_used():
     return ss.get("frame_used") or ss.get("color_frame", 1) != 1
 
 
-def suggested_frames(place, waits=False):
+def suggested_frames(place):
     """Frames that clearly show a ball in midair: (index, x, y, radius) each. None if this video was not searched yet.
 
-    Each video is searched once, by itself. If a click on the page interrupts the search, it goes on from where it was. With
-    `waits`, it only starts at the end of this run (see finish), so that results that are ready are shown first.
+    Each video is searched once, by itself, after the whole page is drawn (see finish). If a click interrupts the search, it goes on from
+    where it was.
     """
     known = ss.get("suggested")
     if known and not known["spots"] and known["fps"] != capture_fps:
         known = None  # with a wrong frame rate, no ball seems to fall as it should
     if known or not video.path:
         return known and known["spots"]
-    if waits:
+    if run["whole_page"]:
         run["search"] = place
+        return None
+    if run["search"] is None:
+        run["again"] = True  # a click interrupted the search
         return None
     if not ss.get("search") or ss.search[0] != capture_fps:
         ss.search = (capture_fps, suggest.plan(video, capture_fps))
@@ -1760,7 +2069,7 @@ def go_to_frame(n):
 
 def color_slider():
     """The frame slider of step 3 with its suggestions. Returns the frame number and the likely ball in it, if any."""
-    spots = suggested_frames(st.container(), waits=run["whole_page"] and "detections" in ss)
+    spots = suggested_frames(st.container())
     if spots and not frame_used():
         ss.color_frame = spots[0][0] + 1
     ss.setdefault("color_frame", 1)
@@ -1786,11 +2095,13 @@ def color_slider():
     return now, next((s for s in spots or () if s[0] + 1 == now), None)
 
 
-def color_card(geom):
+def color_card(geom, heads, notes):
     """Draws step 3 and returns the place for the ball size details, which are measured last."""
     with st.container(border=True, key="card_3"):
-        head = st.empty()
-        head.html(head_html(3, titles[2], "todo" if geom is None else "current"))
+        head, tips = st.empty(), st.empty()
+        heads[3], notes[3] = head, tips
+        head.html(head_of(3, last=True))
+        ask = st.empty()
         if geom is None:
             for k in ("h", "s", "v", "kernel", "size", "color_tool", "color_frame"):
                 if k in ss:
@@ -1799,18 +2110,22 @@ def color_card(geom):
             return None
         ctl_col, img_col = st.columns([2, 5], gap="medium")
         with ctl_col:
-            tool = st.segmented_control("Mouse on the picture", ["Pick Color", "Draw Region"], key="color_tool",
+            tool = st.segmented_control("Use the mouse to", ["Pick Color", "Draw Region"], key="color_tool",
                                         required=True, help="Pick Color samples the ball where you click. Draw Region "
                                         "limits the search to a box, which helps if other yellow things are in view.")
-            st.write("Click the ball to sample its color." if tool == "Pick Color" else
-                     "Drag a box around the ball's flight. Everything outside is ignored. Drag the box to move it, or its "
-                     "edges to resize it.")
+            if tool == "Pick Color":
+                st.markdown("**Click the ball to set its color.**", help="Then the mask on the right below should show the ball as one solid white blob. "
+                            "If it does not, adjust the sliders.")
+            else:
+                st.markdown("**Drag a box around the ball's flight.**", help="Everything outside is ignored. Drag the box to move it, or its edges to "
+                            "resize it.")
             st.button("Clear Region", disabled=not ss.roi, on_click=lambda: ss.update(roi=None))
-            st.slider("Hue", 0, 179, key="h", help="The color itself. Yellow is roughly 20 to 40. Lower the left end to "
+            touched = {"on_change": checked, "args": (3,)}
+            st.slider("Hue", 0, 179, key="h", **touched, help="The color itself. Yellow is roughly 20 to 40. Lower the left end to "
                       "include more orange, raise the right end to include more green.")
-            st.slider("Saturation", 0, 255, key="s", help="How vivid the color must be. Raise the left end to ignore pale "
+            st.slider("Saturation", 0, 255, key="s", **touched, help="How vivid the color must be. Raise the left end to ignore pale "
                       "things such as walls. Lower it if parts of the ball are missing.")
-            st.slider("Brightness", 0, 255, key="v", help="How bright the color must be. Raise the left end to ignore dark "
+            st.slider("Brightness", 0, 255, key="v", **touched, help="How bright the color must be. Raise the left end to ignore dark "
                       "areas. Lower it if the shaded side of the ball is missing.")
             size_place = st.container(key="size_step3")
         with img_col:
@@ -1827,8 +2142,6 @@ def color_card(geom):
         with picture:
             frame = frame_or_none(video, color_frame - 1)
         if frame is None:
-            if ss.color_ok:
-                head.html(head_html(3, titles[2], "done"))
             return size_place
         raw, solid, blobs = tr.detect(frame, *detect_settings()[1:])
         found = tr.ball_like(blobs, tr.BALL_IN * geom.ppi_at(blobs[:, :2]), ss.size)
@@ -1854,41 +2167,56 @@ def color_card(geom):
         masks[0].image(raw, caption="Color mask", width="stretch")
         masks[1].image(solid, caption="After filling holes and glare (used for tracking)", width="stretch")
         ss.color_ok = ss.color_ok or (chosen and len(found) > 0) or "detections" in ss
-        if ss.color_ok:
-            head.html(head_html(3, titles[2], "done"))
+        if 3 in ss.recheck:
+            with ask.container(horizontal=True, vertical_alignment="center"):
+                st.info("**This color is from your last video.** Check in the right mask below that the ball is still one solid white blob.", width="stretch")
+                st.button("The Color Is Right", type="primary", on_click=checked, args=(3,))
+            note("Check the Ball's Color", "It is from your last video.", 3, speed=False)
     return size_place
-
-
-run = {"whole_page": True}
 
 
 @st.fragment
 def setup_steps():
     """Steps 2 and 3. Clicks here redraw only these steps, unless later steps depend on the change. Draws nothing outside."""
     remember()  # first, so that nothing below can skip it (clicks are already saved at this point)
+    run.update(setup=[], look=False, search=None, again=False)
     bar = st.container(key="size_bar")  # inside this fragment, so that every click here may redraw it
-    geom = ss.geom = calibration_card()
-    place = color_card(geom)
+    heads, notes = {}, {}
+    geom = ss.geom = calibration_card(heads, notes)
     slot = bar.empty()
-    if geom and video.path and ss.get(f"memo_{ss.now}_size_frames", (None,))[0] != (ss.file_id, capture_fps):
-        draw_size_bar(slot, None, "Measuring…")  # the first look at a video takes a moment
+    if (geom and video.path and ss.get("detect_key") != detect_settings()
+            and ss.get(f"memo_{ss.now}_size_frames", (None,))[0] != (ss.file_id, capture_fps)):
+        run["look" if run["whole_page"] else "again"] = True  # the first look at a video takes a moment
+    place = color_card(geom, heads, notes)
     with place or st.container():
-        check, next_step = measure_ball(geom), size_next_step(geom)
+        check, next_step = measure_ball(geom), "Measuring…" if run["look"] or run["again"] else size_next_step(geom)
         if place:
             size_details(check, next_step, ss.size_was)
     draw_size_bar(slot, check, next_step)
+    if check and abs(check.error) > 0.10 and ss.color_ok:
+        note(f"The Ball {size_status(check)}", f"It measures {check.inches:.2f} in instead of {tr.BALL_IN:.2f} in ({check.error:+.0%}). Open the Ball Size "
+             "bar at the top for likely causes.")
+    elif not check and geom and video.path and ss.color_ok and not (run["look"] or run["again"]):
+        note("No Moving Ball Was Found", "The app could not find a clear moving ball with this color. Click the ball in another frame.", 3, speed=False)
     remember()
     tracked = "detections" in ss
-    shown = (geom is None, ss.color_ok, geom if tracked or ss.get("drop_result") else None,
-             (detect_settings(), ss.size, id(ss.cal_ref), check) if tracked else None)
+    shown = (geom is None and calibration_missing(), ss.color_ok, geom if tracked or ss.get("drop_result") else None,
+             (detect_settings(), ss.size, id(ss.cal_ref), check) if tracked else None, repr(run["setup"]))
     if run["whole_page"]:
         run["whole_page"], ss.shown = False, shown
-    elif shown != ss.shown:
+        return heads, notes
+    if shown != ss.shown or run["again"]:
         st.rerun()
+    for n in heads:
+        heads[n].html(head_of(n))
+        if status.get(n) == "done":
+            draw_notes(notes[n], n)
 
 
 with page:
-    setup_steps()
+    setup_heads, setup_notes = setup_steps()
+heads.update(setup_heads)
+notes.update(setup_notes)
 geom = ss.geom
 drop_note(capture_fps, geom)
 if geom is None:
@@ -1897,14 +2225,14 @@ if geom is None:
 status.update({2: "done", 3: "done" if ss.color_ok else "current", 4: "current"})
 
 
-def camera_warning():
+def check_camera():
     """Compare pictures from the whole clip with the one used for calibration."""
     ref, stills = ss.cal_ref, ss.get("stills")
     if ref is None or stills is None:
         return
     problem = memo("camera", (ss.detect_key, ref.tobytes(), geom.ppi), lambda: camera_problem(ref, stills, geom.ppi))
     if problem:
-        st.warning(problem)
+        flag("The Camera Moved", problem, 2, speed=True)
     elif problem == "":
         st.caption("The background is too plain to check whether the camera moved.")
 
@@ -1912,6 +2240,7 @@ def camera_warning():
 # 4 ---------------------------------------------------------------- tracking
 def set_zone(box):
     ss.zone = tuple(int(v) for v in box)
+    checked(4)
 
 
 zone_run = {"whole_page": True, "zone": None}
@@ -1931,18 +2260,16 @@ def zone_picture():
         return
     canvas(f"zone_{ss.now}", cached_jpeg(video.path, zone_frame - 1, base), frame_size, "box", set_zone,
            context=ss.file_id, marks=ss.zone)
-    st.caption("Only shots that start inside the box are counted. Drag the box to move it, its edges to resize it, or outside "
-               "it to draw a new one." if ss.zone else
-               "Drag a box around the launcher, with some room on the side where the ball comes out. Until then, every shot "
-               "counts.")
     st.button("Clear Launch Zone", disabled=not ss.zone, on_click=lambda: ss.update(zone=None))
 
 
 detect_key = detect_settings()
 with card(4):
-    if drop_mode:
-        st.write("Film a ball released from rest, ideally falling 4 feet or more.")
-    else:
+    st.markdown(f"**Press {TRACK[True]}.**" if drop_mode else f"**Draw a box around the launcher, then press {TRACK[False]}.**",
+                help="The app looks for the falling ball in every frame." if drop_mode else
+                "Only shots that start inside the box are counted. Leave some room on the side where the ball comes out. Drag the box to move it, its "
+                "edges to resize it, or outside it to draw a new one.")
+    if not drop_mode:
         a, b = st.columns([1, 2], gap="medium")
         a.number_input("Balls launched (optional)", 1, 500, key="n_launched", placeholder="Not set",
                        help="How many balls you really launched. The app warns you if it counts a different number. It "
@@ -1952,8 +2279,14 @@ with card(4):
         if ss.use_zone:
             with b:
                 zone_picture()
-        if not (ss.use_zone and ss.zone):
+        if ss.use_zone and not ss.zone:
+            flag("No Launch Zone Yet", "Bounces and balls seen twice may be counted as extra shots. Draw one, or turn the launch zone off.", 4, here=True)
             b.warning("**No launch zone yet.** Bounces and balls seen twice may be counted as extra shots. You can still continue without one.")
+        elif ss.zone and 4 in ss.recheck:
+            flag("Check the Launch Zone", "It is from your last video.", 4, here=True)
+            with b:
+                st.info("**This launch zone is from your last video.** Check that it is still around the launcher.")
+                st.button("The Zone Is Right", on_click=checked, args=(4,))
         with st.expander("Advanced Settings"):
             a, b = st.columns(2, gap="medium")
             a.number_input("Minimum travel (inches)", 3.0, 240.0, step=1.0, key="min_travel",
@@ -1963,10 +2296,10 @@ with card(4):
             b.number_input("Minimum exit speed (ft/s)", 0.0, 100.0, step=1.0, key="min_speed",
                            help="Slower balls are rejected. Raise it to ignore rolling or tossed balls. Lower it for very "
                                 "gentle launches.")
-    st.checkbox(f"The {'rectangle' if ss.method == 'Angled View' else 'ruler'} was in line with the ball's path.", key=in_line_key(ss),
+    st.checkbox("The reference object was in line with the ball's path.", key=in_line_key(ss),
                 help="It must have been as far from the camera as the ball, as in the pictures in step 2. You can continue without "
                      "checking this, but the results will then show a warning.")
-    if st.button("Track the Ball" if drop_mode else "Track All Shots", type="primary", disabled=not video.path,
+    if st.button(TRACK[drop_mode], type="primary", disabled=not video.path,
                  help=None if video.path else "Open the video in step 1 first."):
         bar = st.progress(0.0, "Finding balls in every frame…")
         stills = vid.Stills(video.frames)
@@ -1979,17 +2312,18 @@ with card(4):
             st.error("**Tracking stopped because a frame could not be processed.** Try exporting the video again.")
         bar.empty()
     if "detections" not in ss:
-        st.caption("Press the button when the ball shows up as one solid white blob in step 3.")
         finish()
     if ss.detect_key != detect_key:
         st.warning("The color or region settings changed since the last run. Track again to update the results.")
-    else:
-        status[4] = "done"
+        flag("The Results Are Out of Date", "The color or region settings changed after tracking. Track again to update the results.", 4, speed=True, here=True)
+    if problem := place_problem(ss):
+        flag("The Reference Object's Place Is Not Confirmed", problem.split("** ", 1)[1], 4, speed=True, here=True)
+    status[4] = "done"
     bounds = ss.detect_key[4] or (0, 0, *frame_size)
     link_key = (ss.detect_key, capture_fps, ss.timing, geom, ss.size, ss.split)
 
     def link():
-        with st.spinner("Connecting the balls into flights…"):
+        with working, st.spinner("Connecting the balls into flights…"):
             return tr.link_tracks(ss.detections, timing.t, geom, ss.size, bounds, ss.split)
 
     tracks = memo("tracks", link_key, link)
@@ -1998,7 +2332,29 @@ with card(4):
     st.caption(f"Tracked. A ball-like blob was visible in {n_seen} of {len(ss.detections)} frames."
                + ("" if drop_mode or all(b.shape[1] == tr.COLUMNS for b in ss.detections) else
                   " This tracking is from an older version. Track again to also filter out light flashes."))
+    check_camera()
+    found_place = st.empty()
 nothing = "Check step 3 on a frame with the ball in flight: it should be one solid white blob. Then check the calibration."
+
+def check_box():
+    """One closed box with everything to check. Each has a button to the step where it can be fixed."""
+    found = things()
+    with st.container(key="things"):
+        if not found:
+            return
+        with st.expander(f"{len(found)} Thing{'' if len(found) == 1 else 's'} to Check", icon="⚠️"):
+            for k, i in enumerate(found):
+                a, b = st.columns([5, 2], gap="medium", vertical_alignment="center")
+                a.markdown(f"**{i['title']}**  \n{i['words']}")
+                b.button(f"Go to Step {i['step']}: {titles[i['step'] - 1]}", key=f"fix_{k}", on_click=go_to, args=(i["step"],), width="stretch")
+        st.html('<div class="paper-list"><b>To Check</b><ul>' + "".join(
+            f"<li><b>{html.escape(i['title'])}.</b> {html.escape(i['words'])}</li>" for i in found) + "</ul></div>")
+
+
+def speed_note():
+    """A short note for the speed, if something could make it wrong."""
+    return {"delta": "May be wrong. See Things to Check.", "delta_color": "orange", "delta_arrow": "off"} if any(i["speed"] for i in things()) else {}
+
 
 # 5a -------------------------------------------------------------- drop test
 if drop_mode:
@@ -2009,30 +2365,27 @@ if drop_mode:
             status[5] = "current"
             finish()
         status[5] = "done"
-        report_here = st.container(horizontal=True, horizontal_alignment="right")
         off = d.g / tr.G - 1
         ss.drop_result = {"g": d.g, "off": off, "name": ss.video_name, "setup": (capture_fps, geom), "drop": d}
         remember()
-        with report_here.container(key="report_here", width=230):
-            report_button("report_results")
         a, b, c = st.columns(3)
         a.metric("Early Acceleration", f"{d.g:.1f} ft/s²", border=True)
         b.metric("Difference From 32.2 ft/s²", f"{round(off, 3) + 0.0:+.1%}", border=True)
         c.metric("Fit Error", f"{d.rms_in:.2f} in", border=True)
-        if problem := place_problem(ss):
-            st.warning(problem)
-        camera_warning()
         fallen = d.t >= d.release
         if fallen.sum() < tr.FEW_POINTS or d.rms_in > 0.5:
-            st.warning(f"Low confidence: {fallen.sum()} points during the fall, {d.rms_in:.2f} in fit error. "
-                       "Use a higher frame rate or a longer drop.")
+            flag("Low Confidence", f"{fallen.sum()} points during the fall, {d.rms_in:.2f} in fit error. Use a higher frame rate or a longer drop.", 1)
         if abs(off) <= 0.05:
-            st.success("Pass. The scale and frame rate agree with gravity to within 5%.")
+            st.success("**Pass.** The scale and frame rate agree with gravity to within 5%.")
         else:
             implied = capture_fps / np.sqrt(d.g / tr.G)
             st.error(f"The result is more than 5% from gravity. Either the **scale** is off (distances would be "
                      f"{1 + off:.2f}× their true size) or the **capture rate** is (the true rate would be about "
                      f"{implied:.0f} fps). Also check that the ball was released from rest and fell straight down.")
+            flag("More Than 5% From Gravity", "The scale or the capture rate is probably wrong.", 2, speed=True)
+        check_box()
+        with st.container(horizontal=True, horizontal_alignment="right").container(key="report_here", width=230):
+            report_button("report_results")
         a, b = st.columns(2, gap="medium")
         with a:
             figure, limits = drop_chart(d)
@@ -2051,14 +2404,20 @@ if drop_mode:
 
 # 5b ---------------------------------------------------------------- results
 zone = ss.zone if ss.use_zone else None
-shots, rejected = memo("shots", shots_key(ss, geom, capture_fps),
-                       lambda: tr.sort_tracks(tracks, timing.t, geom, ss.window, ss.edits, ss.min_travel, ss.min_speed,
-                                              zone, ss.added, memo("fits", (link_key, ss.window), dict)))
+
+
+def sort_shots():
+    with working, st.spinner("Working out the speed and angle of each shot…"):
+        return tr.sort_tracks(tracks, timing.t, geom, ss.window, ss.edits, ss.min_travel, ss.min_speed, zone, ss.added,
+                              memo("fits", (link_key, ss.window), dict))
+
+
+shots, rejected = memo("shots", shots_key(ss, geom, capture_fps), sort_shots)
 keys = [s.key for s in shots]
 ss.excluded = [k for k in ss.excluded if k in keys]
 ss.analyzed = bool(shots)
 results = card(5)
-status.update({5: "done" if shots else "current", 6: "current" if shots else "todo"})
+status.update({5: "done" if shots else "current", 6: "done" if shots else "todo"})
 
 
 def previews(items):
@@ -2162,18 +2521,17 @@ def show_rejected():
                "error is more than half of the speed, or it hardly moved, it is marked Needs Review and stays out of the averages.")
 
 
-def count_warning(count):
+def flag_count(count):
     problem = count_problem(ss.n_launched, count)
     if problem:
-        st.warning(problem)
+        flag(f"{count} of {ss.n_launched} Launched Balls Counted" if count < ss.n_launched else f"{count} Shots Counted, but {ss.n_launched} Launched", problem, 6)
 
 
 if not shots:
     with results:
         st.error("**No shots were found.** " + (f"{len(rejected)} track{'s were' if len(rejected) > 1 else ' was'} "
                                                 "rejected, listed below. " if rejected else "") + nothing)
-        count_warning(0)
-        camera_warning()
+        check_box()
         show_rejected()
     finish()
 
@@ -2183,9 +2541,13 @@ shared = shared_problems(shots, grades, capture_fps, ss.window)
 # 6 ----------------------------------------------------------------- review
 with card(6):
     tags = [tags_of(s, ss.excluded, g) for s, g in zip(shots, grades)]
-    counts = [(sum((t, c) in found for found in tags), t) for t, c in {**LEVELS, **CHANGES}.items()]
-    st.markdown(f"**{len(shots)} shot{'' if len(shots) == 1 else 's'}**"
-                + (": " if any(n for n, _ in counts) else "") + ", ".join(f"{n} {t}" for n, t in counts if n))
+    counted = [k not in ss.excluded for k in keys]  # an excluded shot is left out of every count, and has one of its own
+    counts = [(sum(c and g.level == level for c, g in zip(counted, grades)), level) for level in LEVELS]
+    others = [(len(shots) - sum(counted), "excluded"), (sum(s.added and c for s, c in zip(shots, counted)), "of them added back by you")]
+    st.markdown("**Pick a shot and check that the white dots follow the ball.**", help="If a dot is wrong, click it to delete it. If something is not a "
+                "real shot, exclude it.")
+    st.markdown(f"**{sum(counted)} shot{'' if sum(counted) == 1 else 's'}**" + (": " if any(n for n, _ in counts) else "")
+                + ", ".join(f"{n} {t}" for n, t in counts if n) + "." + "".join(f" {n} {t}." for n, t in others if n))
     a, b = st.columns(2, gap="medium")
     if ss.get("pick_key") in keys:  # the same shot, even if adding one back changed its number
         ss.pick = keys.index(ss.pick_key) + 1
@@ -2371,7 +2733,6 @@ with card(6):
 # -------------------------------------------------------- results, filled in
 stem = os.path.splitext(ss.video_name)[0]
 levels = [g.level for g in grades]
-counted = [k not in ss.excluded for k in keys]
 table = shot_table(shots, grades, ss.excluded, ss.include_low, ss.model)
 used = table[table["Included"]]
 number = st.column_config.NumberColumn
@@ -2381,56 +2742,60 @@ def shot_list(numbers):
     return f"Shot{'s' if len(numbers) > 1 else ''} {', '.join(map(str, numbers))}"
 
 
+total = sum(counted)
+found_place.success(f"**Found {total} shot{'' if total == 1 else 's'}.** " + ("See them in step 5." if ss.show_all else "Press Next to see the results."))
+flag_count(total)
+SHARED_AT = {"points": ("Few Points in Most Shots", 1), "blur": ("Motion Blur in Most Shots", 1), "scatter": ("Rough Paths in Most Shots", 3),
+             "size": (WRONG_SIZE, 2), "differ": ("The Two Fits Disagree", 2)}
+for kind, words in shared.items():
+    if kind != "extended":  # good to know, but nothing is wrong
+        title, step = SHARED_AT.get(kind, ("The Same Problem in Most Shots", 6))
+        flag(title, words, step, speed=kind in ("size", "differ"))
+few = [n for n, (level, c) in enumerate(zip(levels, counted), 1) if level == tr.NEEDS_REVIEW and c]
+low = [n for n, (level, c) in enumerate(zip(levels, counted), 1) if level == tr.LOW and c]
+joined = [n for n, (shot_, c) in enumerate(zip(shots, counted), 1) if shot_.joins and c]
+if few:
+    flag(f"{len(few)} Shot{'' if len(few) == 1 else 's'} to Review", f"{shot_list(few)}: there is too little to give a reliable speed or angle. "
+         f"{'They count as shots, but are' if len(few) > 1 else 'It counts as a shot, but is'} left out of the averages.", 6, here=True)
+if low:
+    flag(f"{len(low)} Low Confidence Shot{'' if len(low) == 1 else 's'}", f"{shot_list(low)}: {'included in' if ss.include_low else 'left out of'} the averages. "
+         "Step 6 shows why for each one.", 6, here=True)
+if joined:
+    flag(f"{len(joined)} Joined Shot{'' if len(joined) == 1 else 's'}", f"{shot_list(joined)}: put together from separate pieces. Check that each is one ball.", 6, here=True)
+
 with results:
     remember()
-    with st.container():  # in a box of their own: a message that comes or goes must not make the tabs below start over
-        with st.container(horizontal=True, horizontal_alignment="right").container(key="report_here", width=230):
-            report_button("report_results")
-        count_warning(sum(counted))
-        if problem := place_problem(ss):
-            st.warning(problem)
-        camera_warning()
-        if shared:  # one message, instead of the same one on every shot
-            serious = any(k in g.problems for k in shared for g in grades if g.level == tr.LOW)
-            texts = list(shared.values())
-            (st.warning if serious else st.info)(texts[0] if len(texts) == 1 else "\n".join(f"- {t}" for t in texts))
-        check = ss.get("size_check")
-        if check and "size" not in shared and abs(check.error) > 0.10:
-            st.warning(f"**Check the scale.** The ball measures {check.inches:.2f} in instead of {tr.BALL_IN:.2f} in "
-                       f"({check.error:+.0%}). Open the Ball Size bar at the top for likely causes.")
-        few = [n for n, (level, c) in enumerate(zip(levels, counted), 1) if level == tr.NEEDS_REVIEW and c]
-        low = [n for n, (level, c) in enumerate(zip(levels, counted), 1) if level == tr.LOW and c]
-        if few:
-            st.warning(f"**{shot_list(few)} need{'' if len(few) > 1 else 's'} review.** There is too little to give a reliable speed or "
-                       f"angle. {'They count as shots, but are' if len(few) > 1 else 'It counts as a shot, but is'} left out of the "
-                       "averages.")
-        st.toggle("Include Low Confidence Shots in the Averages", key="include_low",
-                  help="Low Confidence shots have a large likely error or another problem, listed in the Shot Table tab. They are "
-                       "still real shots. Turn this off to average only the more accurate ones.")
-        if low:
-            st.caption(f"{shot_list(low)}: Low Confidence, {'included in' if ss.include_low else 'left out of'} the averages.")
-        joined = [str(n) for n, s in enumerate(shots, 1) if s.joins]
-        if joined:
-            st.info(f"Shot{'s' if len(joined) > 1 else ''} {', '.join(joined)} "
-                    f"{'were' if len(joined) > 1 else 'was'} joined from separate pieces. Check "
-                    f"{'them' if len(joined) > 1 else 'it'} in step 6.")
-        if used.empty:
-            st.info("No shot is included in the averages. Bring some back in step 6, or include Low Confidence shots above.")
     angles, speeds = used["Launch angle (°)"], used["Exit speed (ft/s)"]
 
     def show(value, unit, ok):
         return f"{value:.1f}{unit}" if ok else "–"
 
     a, b, c = st.columns(3)
-    a.metric("Average Launch Angle", show(angles.mean(), "°", len(used)), border=True)
-    b.metric("Average Exit Speed", show(speeds.mean(), " ft/s", len(used)), border=True)
-    c.metric("Shot Count", sum(counted), border=True,
-             help=f"Includes shots that need review. {len(used)} of them {'is' if len(used) == 1 else 'are'} in the averages.")
+    a.metric("Average Launch Angle", show(angles.mean(), "°", len(used)), border=True, height="stretch",
+             help="How steeply the ball leaves the launcher. 0° is level, and 90° is straight up.")
+    b.metric("Average Exit Speed", show(speeds.mean(), " ft/s", len(used)), border=True, height="stretch",
+             help="How fast the ball leaves the launcher, at the first frame that shows the whole ball.", **(speed_note() if len(used) else {}))
+    c.metric("Shot Count", total, border=True, height="stretch",
+             help=f"Includes shots that need review, but not excluded ones. {len(used)} of them {'is' if len(used) == 1 else 'are'} in the averages.")
     spread_help = "Shows how much your shots vary compared to the average. Lower means more consistent."
+    a, b, c = st.columns(3)
     a.metric("Launch Angle Std. Deviation", spread(angles, "°"), border=True, help=spread_help)
     b.metric("Exit Speed Std. Deviation", spread(speeds, " ft/s"), border=True, help=spread_help)
     c.metric("Rejected Tracks", len(rejected), border=True,
              help="Things that moved or looked like a ball but were not counted. See the Rejected tab.")
+    with st.container():  # in a box of their own: a message that comes or goes must not make the tabs below start over
+        check_box()
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.toggle("Include Low Confidence Shots in the Averages", key="include_low",
+                      help="Low Confidence shots have a large likely error or another problem, listed in the Shot Table tab. They are "
+                           "still real shots. Turn this off to average only the more accurate ones.")
+            st.space("stretch")
+            with st.container(key="report_here", width=230):
+                report_button("report_results")
+        if "extended" in shared:
+            st.caption(shared["extended"].replace("**", ""))
+        if used.empty:
+            st.info("No shot is included in the averages. Bring some back in step 6, or include Low Confidence shots above.")
     charts_tab, table_tab, path_tab, rejected_tab = st.tabs(["Charts", "Shot Table", "Trajectories", "Rejected"])
     with charts_tab:
         if used.empty:
@@ -2445,7 +2810,7 @@ with results:
                 with sides[place]:
                     st.markdown(f"**{name} by Shot**")
                     figure, limits = per_shot_chart(numbers, values, errors, sure, unit, name, axis)
-                    review.graph(f"chart_{key}", figure, f"{name} by shot", limits, ss.file_id, 340, numbers=True, paper=345)
+                    review.graph(f"chart_{key}", figure, f"{name} by shot", limits, ss.file_id, 316, numbers=True, paper=345)
             st.caption("Point at a dot for details."
                        + (" Excluded shots, and shots that need review, are not shown." if len(used) < len(shots) else ""))
     with table_tab:

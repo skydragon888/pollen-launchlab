@@ -2,9 +2,16 @@
 
 **Wiffle Ball Launch Analyzer**
 
-A local Streamlit app that measures the **launch angle** and **exit speed** of bright yellow 2.8-inch wiffle balls
-from video. It finds every shot in a clip, fits its flight, and reports how consistent the shots are.
+Film your robot's launcher and measure how fast, at what angle, and how consistently it shoots.
+
+1. **Film from the side.**
+2. **Set the scale and ball color.**
+3. **Get your results.**
+
+The app is made for bright yellow 2.8-inch wiffle balls. It finds every shot in a video and measures its **launch angle** and **exit speed**.
 Videos are processed on your computer and are not uploaded anywhere.
+
+**New here?** Start the app and press **Try an Example**. It opens a finished sample, so you can see the results and click through each step.
 
 ## Start the app
 
@@ -55,54 +62,82 @@ FFmpeg is included through the `imageio-ffmpeg` package, so there is nothing els
 
 ## Film it well
 
-- Put the phone **side-on** to the flight, still and level, and as far back as practical. If you can only film from an
-  angle, use *Angled View* (below).
-- **Use slow motion (120 or 240 fps).** Higher fps is more accurate, because the app sees the ball more often in each flight and the ball
-  blurs less.
-- Use bright light. A fast shutter matters: at slow shutter speeds the ball smears into a faint streak
-  that the color mask cannot find.
-- Hold a ruler or yardstick (or stand the rectangle, for *Angled View*) **where the ball flies**, at the same distance from the camera
-  as the ball. If it is closer or farther away, all speeds are wrong. This is the most common mistake.
-- Film the ruler for a few seconds at the start of the video. Then take it away and launch without moving the camera.
-- Keep the release point in the frame, and other bright yellow objects out of it.
-- Transfer the **original** clip, by cable or by AirDrop with *All Photos Data* on. Edited or shared slow-motion copies often
-  lose frames or contain speed ramps.
+1. **Put the camera on a tripod**, facing the side of the ball's path.
+2. **Fit the launcher and the whole arc in view.**
+3. **Film at 240 fps if you can.** The app then sees the ball more often in each flight, and the ball blurs less.
+4. **Hold a reference object in line with the ball's path** for a few seconds, then take it away. A reference object is anything of known
+   length, such as a yardstick or a board you've measured.
+5. **Don't move the camera.**
+
+**The reference object must be as far from the camera as the ball.** If it is closer or farther away, all speeds are wrong. This is the most
+common mistake.
+
+More tips:
+
+- Use bright light. At slow shutter speeds the ball smears into a faint streak that the app cannot find.
+- Keep other bright yellow things out of the picture.
+- Use the **original** video, by cable or by AirDrop with *All Photos Data* on. Edited or shared slow-motion copies often lose frames.
+- If you can only film from an angle, use *Angled View* in step 2.
+
+The app shows this list before you open a video. Later, open **How to Film** in the Video step.
 
 ## Use it
 
+The app shows **one step at a time**. Use **Back** and **Next**, or click a step's name at the top. Your work is kept when you switch. If you
+cannot press *Next* yet, the message beside it says what is missing. **Show All Steps** puts all steps on one page.
+
+| Mark | Meaning |
+|---|---|
+| **Green ✓, Done** | Nothing needs your attention |
+| **Yellow !, Check This** | Something may be wrong. The reason is under the step's title |
+| **Empty circle** | To do, or not ready yet |
+
 1. **Video.** Upload a .mov, .mp4, .m4v, .avi or .mkv file (up to 2 GB). For larger files, *Open From This Computer* reads the
-   video where it is, without copying it. Then confirm the *true capture frame rate*, which is the rate the phone
-   recorded at, not the rate the file plays at.
-2. **Calibration.** Choose a method:
-   - **Side View.** *Set Distance*: click two points and enter the real distance in inches. *Set Vertical* (optional): click the
-     top and bottom of something plumb to correct a tilted camera.
-   - **Angled View.** Stand an upright rectangle, such as a board or door frame, in the ball's flight plane. Click its
-     corners in the order shown, then enter its width and height. This replaces both Side View tools.
+   video where it is, without copying it. Then check the *true capture frame rate*: the rate the phone recorded at, not the rate the
+   file plays at.
+2. **Calibration.** Click two points on the reference object and enter the real distance between them.
+   - Move the *Calibration Frame* slider, or use the buttons below it, to find a frame that shows the reference object.
+   - *Set Vertical* (optional) corrects a tilted camera: click the top and bottom of something upright.
+   - *Angled View* is for a camera that is off to one side. The reference object must then be an upright rectangle. Click its 4 corners in the
+     order shown, and enter its width and height.
+   - Drag any point to adjust it. *Undo* and *Redo* step through your changes.
+3. **Ball Color.** Click the ball. Then the right-hand mask should show it as one solid white blob. If not, adjust the sliders.
+   - The app looks for frames with a ball in midair and starts on the first one. A dashed circle marks the likely ball.
+   - Up to 5 such frames are marked with dots under the slider. Click a dot, or use *Previous Suggestion* and *Next Suggestion*.
+   - The search takes a few seconds, up to half a minute for a long video. You can keep working meanwhile.
+   - Once you move the slider yourself, the frame never moves by itself.
+   - *Draw Region* limits the search to a box.
+4. **Find Shots.** Draw a box around the launcher, then press *Track All Shots*.
+   - Only shots that start inside this **launch zone** count. Without one, bounces and balls seen twice may be counted too.
+   - Check the box if the reference object was in line with the ball's path.
+   - Optionally enter how many balls you launched. The app warns you if it counts a different number.
+5. **Results.** The averages come first, then **Things to Check**, charts, a table and trajectories.
+   - Open *Things to Check* to see every warning in one place. Each has a button to the step where you can fix it.
+   - If something could make the speeds wrong, a note under *Average Exit Speed* says so.
+6. **Review and Correct.** Pick a shot and check that the white dots follow the ball. You can delete a point, set where the flight starts and
+   ends, exclude a shot, split a joined shot, or make an overlay video.
 
-   Pictures at the top of this step show where the ruler or rectangle must be. Use the slider, or the buttons below it, to find a frame
-   that shows it. Drag any point to adjust it. *Undo* and *Redo* step through your changes.
+The **Ball Size** bar in steps 2, 3 and 5 compares the ball in the video with a real 2.80-inch ball. If they agree, the scale is right. Click it
+for details. After you change a setting, it shows the old and new size for a few seconds.
 
-   The **Ball Size** bar at the top of the page then compares the ball in the video with a real 2.80-inch ball. It stays
-   visible while you scroll. Click it for the full details, which are also shown beside the masks in step 3. After you change a
-   setting, it shows the old and new size for a few seconds. If there is no size yet, it says what to do next.
-3. **Ball Color.** The app looks for clear frames with a ball in midair and starts on the first one. A dashed circle marks the likely
-   ball. **Click the ball** to set its color, then adjust the sliders until the right-hand mask shows one solid blob per ball.
-   *Draw Region* limits the search to a box.
-   - Up to 5 such frames are marked with dots under the slider. Click a dot to go to its frame, or use *Previous Suggestion* and
-     *Next Suggestion*. The yellow dot is the one you are looking at.
-   - The search starts by itself. It takes a few seconds, up to half a minute for a long video with few balls. It runs once per video, and
-     the project file keeps the result.
-   - The slider still works as usual. Once you use it, the frame never moves by itself. If no ball is found, the app says so and starts on
-     the first frame.
-4. **Find Shots.**
-   - **Draw a launch zone** around the launcher (recommended). Only shots that start inside it count. You can skip it, but then bounces and
-     balls seen twice may be counted as extra shots.
-   - Optionally enter how many balls you launched.
-   - **Check the box** if the ruler was in line with the ball's path. If you leave it empty, the results show a warning.
-   - Press *Track All Shots*.
-5. **Results.** Averages, standard deviations (also as a percent of the average), charts, a table with CSV export, and trajectories.
-6. **Review and Correct.** Pick a shot from the list, where a tag shows the confidence of each one. Click a tracked point to delete or restore it, set where the flight
-   starts and ends, exclude shots, split a joined shot, or make an overlay video.
+### Try an example
+
+**Try an Example** in step 1 opens a finished sample. Its video is drawn by a computer, so its six launches are known exactly. A yellow
+**Example** label shows while it is open. You can change anything in it. Your own work is put aside, and comes back when you press **Close
+Example**. The example cannot be saved as a project.
+
+### Another video from the same place
+
+When you open another video, the app asks: **Is the camera in the same place as last time?**
+
+- **Yes, Same Place** uses the last calibration, ball color and launch zone again. Each of those steps then shows *Check This* until you have
+  checked that it still lines up.
+- **No, Start Fresh** starts those steps again. If your other mode's video shares the calibration, that video keeps it, and this one gets
+  separate settings.
+
+The app only asks if the last video was calibrated and both videos have the same picture size.
+
+### Good to know
 
 Drag a box to move it, its edges or corners to resize it, or outside it to draw a new one. Press Esc to cancel a drag.
 
@@ -117,12 +152,12 @@ These buttons are in the sidebar, under **Save & Open**, in both modes. A button
 |---|---|
 | **Save Project** | Saves all your work in both modes to one `.launchlab` file: settings, calibration, launch zone, tracked points, shots, your corrections and the results. Videos are not included, only their names and details |
 | **Open Project** | Shows the saved results right away. The app asks for a video only when it needs one, such as to show pictures, track again or make an overlay, and warns you if you pick a different video |
-| **Save Report (PDF)** | Downloads a letter-size report to print or share: averages, charts, every shot, calibration, ball size check and the latest drop test. The same button is beside the results |
+| **Save Report (PDF)** | Downloads a letter-size report to print or share: averages, charts, every shot, calibration, ball size check and the latest drop test. The same button is in step 5 |
 | **Save Settings**, **Load Settings** | Only the calibration, color, boxes and frame rate, to reuse with another video. Files saved by earlier versions still load |
 
 Save the project before you close the app, because unsaved work is not kept.
 
-*Print* in the three-dot menu prints the page itself, without the controls. It prints the results tab that is open. For
+*Print* in the three-dot menu prints all steps, without the controls. It prints the results tab that is open. For
 sharing results, the PDF report is the better choice.
 
 ### Two modes, two videos
@@ -210,9 +245,9 @@ ball's size shows that the scale is off.
 - **Want to know why?** In step 6, point at the tag above the picture. For anything but Good, it shows the reason.
 - **Confidence never rejects a shot.** It only says how accurate the measurement is.
 - **You can change the limits** under *Advanced Settings* in step 5.
-- **Same problem on most shots?** If more than half of the shots share one, a single message at the top of step 5 gives the likely cause.
+- **Same problem on most shots?** If more than half of the shots share one, one message under *Things to Check* gives the likely cause.
 - **Some problems cannot be put in the ±**, so they always give Low Confidence: fits that disagree by more than 15%, sudden speed changes,
-  repeated frames, or a ball far outside the calibration rectangle.
+  repeated frames, or a ball far outside the reference object in *Angled View*.
 - **The ± cannot see every mistake.** It assumes that the calibration and frame rate are right. The ball's size reliably
   shows scale errors above 15%, but can miss smaller ones. So measure the distance where the balls fly, and do a Drop Test.
 
@@ -220,7 +255,9 @@ A shot is never rejected only because it has few points. Something seen in just 
 it is not listed.
 
 Two more tags show what you changed: **Added Back** (green outline) and **Excluded** (red). They come after the confidence, such as
-"Shot 12 · Good · Added Back". The line above the shot list counts all tags.
+"Shot 12 · Good · Added Back".
+
+**Shot counts** are the same everywhere: every shot except the ones you excluded. The line above the shot list says how many are excluded.
 
 ### Lighting, glare and reflections
 
@@ -265,7 +302,7 @@ The *Rejected* tab shows every track that was not counted, drawn over the video 
 - **Moved camera.** The background is compared with the picture you calibrated on. A very plain background cannot be
   checked, and the app says so.
 - **Scale.** The ball size check shows the middle value of several clear frames, and warns you, with likely causes, if the ball is more
-  than 10% off. A ruler in the wrong place is the first one to check. Blurred balls are measured across their narrow side. In Angled View, the scale at the ball's position is used.
+  than 10% off. A reference object in the wrong place is the first one to check. Blurred balls are measured across their narrow side. In Angled View, the scale at the ball's position is used.
 - **Different videos.** You get a warning if the two modes' videos differ in frame rate or resolution.
 
 ### Drop Test
@@ -349,7 +386,7 @@ camera all add error. The drag model looks nearly perfect here partly because th
 |---|---|
 | `Start Pollen LaunchLab.command`, `.bat` | Start the app with a double-click, on a Mac or on Windows |
 | `start.py` | What both start files run: first-time setup, then the app |
-| `app.py` | Interface |
+| `app.py` | The page and its steps |
 | `canvas.py`, `canvas.js` | Drawing on the video frame in the browser |
 | `graph.js`, `chart.js` | Moving and zooming every graph, and drawing the charts |
 | `review.py`, `picker.js`, `shottable.js`, `tracks.js`, `marks.js`, `outbox.js` | The shot list and shot table with tags, the Rejected tab, and the suggested frames |
@@ -359,6 +396,7 @@ camera all add error. The drag model looks nearly perfect here partly because th
 | `project.py` | Saving and opening project files |
 | `report.py` | The PDF report |
 | `synth.py`, `verify.py` | Synthetic videos and the accuracy check |
+| `example/`, `make_example.py` | The example: a drawn video with its project, and the script that made them |
 | `tests/` | Unit tests |
 | `.streamlit/config.toml` | Upload limit, and the light and dark colors |
 | `.venv/`, `static/` | Created by the app. Safe to delete while it is stopped |
