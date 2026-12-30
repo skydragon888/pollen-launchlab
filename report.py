@@ -295,6 +295,10 @@ def _launch(d):
     if d["notes"]:
         style = ParagraphStyle("bullet", parent=SMALL, leftIndent=10, bulletIndent=1, spaceBefore=2)
         out += [KeepTogether([Paragraph("Check These", SUB)] + [Paragraph(text(n), style, bulletText="•") for n in d["notes"]])]
+    if d.get("checked"):
+        style = ParagraphStyle("checked", parent=NOTE, leftIndent=10, bulletIndent=1, spaceBefore=2)
+        out += [KeepTogether([Paragraph("Marked as Checked (May Still Affect the Results)", SUB)]
+                             + [Paragraph(text(n), style, bulletText="•") for n in d["checked"]])]
     used = [s for s in d["shots"] if s["included"] == "Yes"]
     if used:
         numbers, low = [s["shot"] for s in used], [s["label"] in FLAGGED for s in used]
@@ -329,7 +333,7 @@ def _drop(d):
         chart = Chart("Time (s)", "Distance fallen (ft)", 2.3 * inch, _range(d["t"], 0.01), _range([*d["fall"], *d["model"]], 0.5))
         chart.line(d["t"], d["model"], AMBER, 1.4)
         chart.dots(d["t"], d["fall"])
-        out += [chart, Paragraph("Dots: tracked ball. Line: fall from rest with air drag.", NOTE)]
+        out += [chart, Paragraph("Dots: Tracked ball. Line: Fall from rest with air drag.", NOTE)]
     return [KeepTogether(out)]
 
 

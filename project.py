@@ -142,7 +142,7 @@ CHOICES = {"fps_choice": (24, 25, 30, 60, 120, 240, "Custom"), "timing": ("auto"
            "include_low": (True, False), "ruler_ok": (True, False), "rectangle_ok": (True, False), "carried": (True, False), "color_ok": (True, False), "frame_used": (True, False), "analyzed": (True, False)}
 POINTS = {"points": 2, "vertical": 2, "corners": 4}
 KINDS = {"edits": dict, "undo": dict, "redo": dict, "suggested": dict, "split": frozenset, "added": list, "added_undo": list, "excluded": list,
-         "file_id": str, "video_name": str, "mark": str, "stills": vid.Stills, "video": vid.Video, "detect_key": tuple}
+         "file_id": str, "video_name": str, "mark": str, "stills": vid.Stills, "video": vid.Video, "detect_key": tuple, "marked": dict}
 
 
 def _check_values(d):
@@ -163,6 +163,11 @@ def _check_values(d):
             _require(v is None or _number(v, 1, 500), k)
         elif k in KINDS:
             _require(isinstance(v, KINDS[k]), k)
+        if k == "marked":
+            _require(all(isinstance(n, str) and isinstance(m["basis"], str) and isinstance(m["shots"], list) for n, m in v.items()), k)
+        elif k == "found":
+            _require(v is None or (isinstance(v["of"], str) and all(isinstance(i["title"] + i["words"] + i["affects"], str) and isinstance(i["marked"], bool)
+                                                                    for i in v["list"])), k)
 
 
 def check(state):

@@ -88,9 +88,10 @@ cannot press *Next* yet, the message beside it says what is missing. **Show All 
 
 | Mark | Meaning |
 |---|---|
-| **Green ✓, Done** | Nothing needs your attention |
-| **Yellow !, Check This** | Something may be wrong. The reason is under the step's title |
-| **Empty circle** | To do, or not ready yet |
+| **Green check mark, Done** | Nothing needs your attention |
+| **Yellow exclamation mark, Check This** | Something may be wrong. The step shows what |
+| **Beige circle with a dot, To Do** | This step is not finished |
+| **Gray circle, Not Ready Yet** | Finish an earlier step first |
 
 1. **Video.** Upload a .mov, .mp4, .m4v, .avi or .mkv file (up to 2 GB). For larger files, *Open From This Computer* reads the
    video where it is, without copying it. Then check the *true capture frame rate*: the rate the phone recorded at, not the rate the
@@ -112,13 +113,30 @@ cannot press *Next* yet, the message beside it says what is missing. **Show All 
    - Check the box if the reference object was in line with the ball's path.
    - Optionally enter how many balls you launched. The app warns you if it counts a different number.
 5. **Results.** The averages come first, then **Things to Check**, charts, a table and trajectories.
-   - Open *Things to Check* to see every warning in one place. Each has a button to the step where you can fix it.
-   - If something could make the speeds wrong, a note under *Average Exit Speed* says so.
+   - Open *Things to Check* to see every warning in one place.
+   - If something could make the speeds or angles wrong, a note under that average says so.
+   - Click a shot in any graph to open it in step 6.
 6. **Review and Correct.** Pick a shot and check that the white dots follow the ball. You can delete a point, set where the flight starts and
-   ends, exclude a shot, split a joined shot, or make an overlay video.
+   ends, split a joined shot, or make an overlay video.
+   - *Previous Shot* and *Next Shot* go through the shots one by one.
+   - *Exclude This Shot* leaves a shot out of the averages and charts. *Include This Shot* puts it back.
+   - *Back to Results* returns to the same tab and zoom.
 
 The **Ball Size** bar in steps 2, 3 and 5 compares the ball in the video with a real 2.80-inch ball. If they agree, the scale is right. Click it
 for details. After you change a setting, it shows the old and new size for a few seconds.
+
+### When a step says Check This
+
+Each warning is shown in the step that causes it, with two buttons:
+
+- **Go Fix This** opens the exact setting. Once the problem is fixed, the warning goes away by itself.
+- **Mark as Checked** is for when you looked and it is fine. Press **Undo** to bring the warning back.
+
+When no warnings are left, the step turns to *Done*.
+
+- **A warning comes back** if you change a related setting or the video.
+- **If it could affect speeds or angles,** a small note stays beside the results and in the PDF report, even after you mark it as checked.
+- **Your marks are saved** with the project.
 
 ### Try an example
 
@@ -130,8 +148,8 @@ Example**. The example cannot be saved as a project.
 
 When you open another video, the app asks: **Is the camera in the same place as last time?**
 
-- **Yes, Same Place** uses the last calibration, ball color and launch zone again. Each of those steps then shows *Check This* until you have
-  checked that it still lines up.
+- **Yes, Same Place** uses the last calibration, ball color and launch zone again. Each of those steps then shows *Check This*. Look
+  at the picture, then press *Mark as Checked* if it still lines up.
 - **No, Start Fresh** starts those steps again. If your other mode's video shares the calibration, that video keeps it, and this one gets
   separate settings.
 
@@ -174,8 +192,9 @@ Every graph works the same way, and none of it needs the keyboard:
 |---|---|
 | **Move** | Drag |
 | **Zoom** | Pinch on a trackpad, or press **+** and **−** |
-| **Zoom by scrolling** | Click the graph first. It gets a yellow outline until the mouse leaves it. Otherwise, scrolling moves the page |
+| **Zoom by scrolling** | Click an empty place in the graph first. It gets a yellow outline until the mouse leaves it. Otherwise, scrolling moves the page |
 | **Go back** | Double-click, or press **Reset** |
+| **Review a shot** | Click its dot or line. In the *Rejected* tab, a click selects a path to add back instead |
 
 A graph stops at the edge of its data, so you cannot get lost.
 

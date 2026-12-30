@@ -105,7 +105,7 @@ INK = "#010203"  # stands for the page's text color in a figure, which is anothe
 GRAPH_CSS = """
 .theme-watch {transition: color 1ms}
 .graph {cursor: grab; border-radius: .4rem} .graph :is(.draglayer, .draglayer *) {cursor: inherit !important}
-.graph.scrolls {box-shadow: 0 0 0 2px #F2B400}
+.graph.scrolls {box-shadow: 0 0 0 2px #F2B400} .graph.hit, .graph.hit * {cursor: pointer !important}
 .graph-moving, .graph-moving * {cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important}
 .graph-bar {display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; margin: 0 0 .35rem; font-size: .82rem; color: var(--muted)}
 .graph-hint {flex: 1 1 12rem} .graph-state {color: var(--ink); background: var(--chosen); border-radius: 1rem; padding: .05rem .6rem; font-weight: 600}
@@ -180,10 +180,23 @@ _scroll = st.components.v2.component("launchlab_scroll", html="<div></div>", js=
 export default function ({ data }) {
   if (!data.turn || window.launchlabTurn === data.turn) return;
   window.launchlabTurn = data.turn;
+  const { at, opens, flash } = data.aim;
   const look = (left) => {  // the step may appear a moment later
     const card = document.querySelector(`.st-key-card_${data.step}`);
-    if ((!card || !card.offsetHeight) && left) return setTimeout(look, 60, left - 1);
-    if (data.step === 1) document.querySelector('[data-testid="stMain"]').scrollTo({ top: 0 });
+    const box = opens && document.querySelector(opens);
+    if (box && !box.open) box.querySelector("summary").click();
+    const place = at && document.querySelector(at);
+    if ((!card?.offsetHeight || (at && !place?.offsetHeight)) && left) return setTimeout(look, 60, left - 1);
+    if (place?.offsetHeight) {
+      if (place.getAttribute("role") === "tab") place.click();
+      const tall = place.offsetHeight > window.innerHeight * 0.6;
+      place.scrollIntoView({ block: flash && !tall ? "center" : "start" });
+      if (flash) {
+        place.classList.add("aimed");
+        setTimeout(() => place.classList.remove("aimed"), 2700);
+        place.querySelector("input, button, canvas")?.focus({ preventScroll: true });
+      }
+    } else if (data.step === 1) document.querySelector('[data-testid="stMain"]').scrollTo({ top: 0 });
     else card?.scrollIntoView({ block: "start" });
   };
   requestAnimationFrame(() => look(30));
@@ -248,9 +261,10 @@ def drawing(key, content: str):
     _drawing(key=key, data={"html": content})
 
 
-def scroll_to(key, step, turn):
-    """Bring a step into view, once for every new `turn`."""
-    _scroll(key=key, data={"step": step, "turn": turn})
+def scroll_to(key, step, turn, aim):
+    """Bring a step into view, once for every new `turn`. `aim` has "at", a part of it to go to (a tab there is opened), "opens", a
+    closed part to open first, and "flash", to mark the place for a moment."""
+    _scroll(key=key, data={"step": step, "turn": turn, "aim": {"at": "", "opens": "", "flash": False, **aim}})
 
 
 def limits_of(x, y, margin=0.06):
@@ -280,13 +294,14 @@ def legend_of(figure):
     return [{**i, "color": "currentColor" if i["color"] == INK else i["color"]} for i in out]
 
 
-def graph(key, figure, label, limits, context, height, equal=False, numbers=False, paper=690):
+def graph(key, figure, label, limits, context, height, equal=False, numbers=False, paper=690, shots=(), on_pick=None):
     """A chart that can be moved and zoomed within `limits` (see graph.js). The view is kept until `context` changes.
 
     `equal`: both scales stay the same. `numbers`: the x-axis has shot numbers, and as many are labeled as fit. `paper` is the
-    width when printing. The color INK in the figure becomes the text color of the page, in either theme.
+    width when printing. `shots` are the keys of all shots: a click on one calls `on_pick(key)`. The color INK in the figure becomes the text color of the page, in either theme.
     """
-    _chart(key=key, data={"figure": figure.to_json(), "label": label, "limits": limits, "context": str(context), "height": height, "legend": legend_of(figure),
+    changed, ack = _listener(key, str(context), lambda n: on_pick(shots[n - 1]) if on_pick and isinstance(n, int) and 0 < n <= len(shots) else None)
+    _chart(key=key, on_edit_change=changed, data={"ack": ack, "picks": on_pick is not None, "figure": figure.to_json(), "label": label, "limits": limits, "context": str(context), "height": height, "legend": legend_of(figure),
                           "equal": equal, "numbers": numbers, "paper": paper, "ink": INK, "plotly": _plotly_url()})
 
 

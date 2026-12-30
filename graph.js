@@ -8,8 +8,9 @@ const FIXED = { displayModeBar: false, displaylogo: false, showTips: false, scro
 
 class Graph {
   // `extra(view)` may give more changes for Plotly after the view changed. `moved()` is called when it did.
-  constructor(plot, { before = plot, extra = () => ({}), moved = () => {} } = {}) {
-    Object.assign(this, { plot, extra, moved });
+  // `pick(event)` handles a click on something in the graph and returns true, or returns false for an empty place.
+  constructor(plot, { before = plot, extra = () => ({}), moved = () => {}, pick = () => false } = {}) {
+    Object.assign(this, { plot, extra, moved, pick });
     this.bar = make("div", "graph-bar");
     const buttons = make("div", "graph-buttons");
     for (const [text, label, act] of [["+", "Zoom In", () => this.zoom(1 / 1.5)], ["−", "Zoom Out", () => this.zoom(1.5)], ["Reset", "Reset the Graph", () => this.reset()]]) {
@@ -159,7 +160,7 @@ class Graph {
     const p = this.press;
     if (!p) return;
     this.end();
-    if (p.moved) return;
+    if (p.moved || this.pick(e)) return;
     const last = this.last;
     this.last = { x: e.clientX, y: e.clientY, when: e.timeStamp };
     if (last && e.timeStamp - last.when < 400 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 8) {

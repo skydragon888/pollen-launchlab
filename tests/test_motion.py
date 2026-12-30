@@ -36,7 +36,7 @@ def test_light_that_switches_or_blinks_is_ignored(tmp_path, kind):
     assert shots == []
 
 
-@pytest.mark.parametrize("kind,why", [("slide", "gravity"), ("dance", "jumps|smooth")])
+@pytest.mark.parametrize("kind,why", [("slide", "Gravity"), ("dance", "jumps|smooth")])
 def test_a_moving_reflection_is_rejected_and_can_be_added_back(tmp_path, kind, why):
     (shots, rejected), (tracks, t, g) = sort(tmp_path, scene_of(synth.Light(kind)))
     found = [r for r in rejected if r.kind == tr.NOT_A_BALL]

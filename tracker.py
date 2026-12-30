@@ -34,7 +34,7 @@ STRETCH = 1.6            # an early window with too few points may grow to this 
 MOST_ERROR = 0.5         # with a larger relative speed error than this, no speed is shown
 
 NOT_A_BALL = "Doesn't Move Like a Ball"
-FLAT, CURVED = "gravity does not curve its path downward", "its path curves far more than gravity allows"
+FLAT, CURVED = "Gravity does not curve its path downward", "Its path curves far more than gravity allows"
 WRONG_SETTINGS = "Gravity looks wrong in every shot, so check the frame rate and the calibration"
 UNSURE = "Too few points to tell whether it flies like a ball"
 MIN_CHANGE = 20          # a real ball changes the picture (0 to 255) by 75 or more where it appears, a flash by 0 to 25
@@ -119,7 +119,7 @@ def geometry_from_rectangle(corners, width_in: float, height_in: float) -> Geome
     if np.hypot(*sides.T).min() < 15:
         raise ValueError("Two corners are too close together. Use a larger rectangle, or film closer.")
     if turns.min() <= 0 or c[0, 1] > c[3, 1] or c[1, 1] > c[2, 1]:
-        raise ValueError("The corners do not form an upright rectangle. Click them in this order: top left, top "
+        raise ValueError("The corners do not form an upright rectangle. Click them in this order: Top left, top "
                          "right, bottom right, bottom left.")
     w, h = width_in / 12, height_in / 12
     m = cv2.getPerspectiveTransform(c.astype(np.float32), np.float32([[0, h], [w, h], [w, 0], [0, 0]]))
@@ -954,7 +954,7 @@ class Shot:
         if fit.rms_in > 0.25:
             return "scatter", f"The points miss the curve by {fit.rms_in:.1f} in"
         if self.blur > HEAVY_BLUR and n >= FEW_POINTS:
-            return "blur", f"Motion blur: the ball looks {self.blur:.1f}× as long as wide"
+            return "blur", f"Motion blur: The ball looks {self.blur:.1f}× as long as wide"
         return "points", f"Only {n} points over {span:.2f} s"
 
     def curve(self, model, n=80) -> np.ndarray:
@@ -968,7 +968,7 @@ class Shot:
         return np.column_stack([np.polyval(p[:3], t), np.polyval(p[3:], t)])
 
 
-BEFORE = "It comes before the release: the ball was not flying freely yet"
+BEFORE = "It comes before the release: The ball was not flying freely yet"
 AFTER = "It comes after the ball landed, bounced or hit something"
 LEFT = "The ball had left the picture before this, so the flight was already over"
 SHIFTED = ("The ball looks the wrong size here and its center is off the flight path, so it is probably partly hidden or touching "
@@ -1056,7 +1056,7 @@ def _flight(t, xy, release=None):
     turn = np.degrees(np.arccos(np.clip(a @ b / (np.hypot(*a) * np.hypot(*b) + 1e-9), -1, 1)))
     ratio = np.hypot(*b) / (t[i + w] - t[i]) / (np.hypot(*a) / (t[i] - t[i - w]) + 1e-9)
     if turn < 15 and not 1 / 1.7 < ratio < 1.7:
-        note = "Speed changed suddenly without a change of direction: a speed ramp in the clip, or the ball hit something"
+        note = "Speed changed suddenly without a change of direction: A speed ramp in the clip, or the ball hit something"
     return start, i + 1, note
 
 
@@ -1247,7 +1247,7 @@ def fit_track(track, t_all, geom: Geometry, window=0.15, release_frame=None, del
     warnings = []
     blur = float(np.median(blobs[:n_early, MAJOR] / blobs[:n_early, MINOR]))
     if repeated > 1:
-        warnings.append(f"{repeated} repeated frames: the clip was probably re-exported")
+        warnings.append(f"{repeated} repeated frames: The clip was probably re-exported")
     if note:
         warnings.append(note)
     if geom.homography and np.median(geom.outside(blobs[:n_early, :2])) > 1:
@@ -1333,14 +1333,14 @@ def _jumps(track, t, geom) -> str | None:
     ppi = geom.ppi_at(blobs[:, :2])
     size = np.abs(np.diff(np.log(blobs[:, MINOR] / ppi)))
     if (size > np.log(1.5)).sum() >= max(3, 0.3 * len(size)):
-        return "its size jumps"
+        return "Its size jumps"
     xy, ball = geom.to_ft(blobs[:, :2]), BALL_IN / 12
     a, b = np.diff(tt)[:-1], np.diff(tt)[1:]
     between = (xy[:-2] * b[:, None] + xy[2:] * a[:, None]) / (a + b)[:, None] + np.column_stack([0 * a, G / 2 * a * b])
     miss = np.hypot(*(xy[1:-1] - between).T)
     step = np.hypot(*np.diff(xy, axis=0).T)
     if (miss > 0.3 * ball + 0.15 * np.maximum(step[:-1], step[1:])).sum() >= max(3, 0.3 * len(miss)):
-        return "its path is not smooth"
+        return "Its path is not smooth"
     return None
 
 
@@ -1470,7 +1470,7 @@ def sort_tracks(tracks, t, geom, window=0.15, edits=None, min_travel_in=12.0, mi
         for use in (e, {}) if e else ({},):  # edits that leave too little are ignored, so that they can be undone on screen
             got = once(k, by_user, use.get("release"), frozenset(use.get("deleted", ())), use.get("last"))
             if got:
-                ignored = ["Manual edits ignored: they leave too few points"] if e and not use else []
+                ignored = ["Manual edits ignored: They leave too few points"] if e and not use else []
                 return replace(got, warnings=ignored + got.warnings)  # a copy, because the caller may change it
         return None
 
@@ -1494,7 +1494,7 @@ def sort_tracks(tracks, t, geom, window=0.15, edits=None, min_travel_in=12.0, mi
             if moved < min_travel_in and not few:
                 reason = "Barely moved"
             elif speed < min_speed:
-                reason = f"Too slow: about {speed:.1f} ft/s (minimum {min_speed:g})"
+                reason = f"Too slow: About {speed:.1f} ft/s (minimum {min_speed:g})"
             elif straight <= 0.7:
                 reason = "Moved back and forth, not along a flight path"
             elif _near_another(k, tracks, t, geom):
@@ -1539,7 +1539,7 @@ def sort_tracks(tracks, t, geom, window=0.15, edits=None, min_travel_in=12.0, mi
         if shot is None:
             n = sum(not b[EDGE] for b in launch_part(k).blobs)
             shot = unmeasured(k, t, geom, "The whole ball was seen in fewer than 2 frames, so there is no speed or angle" if reason else
-                              f"Only {n} clear point{'' if n == 1 else 's'}: too few for a reliable speed or angle" if n < MIN_POINTS else
+                              f"Only {n} clear point{'' if n == 1 else 's'}: Too few for a reliable speed or angle" if n < MIN_POINTS else
                               f"Seen in {n} frames, but the ball's size or motion changes too much between them for a reliable "
                               "speed or angle")
         if was:
