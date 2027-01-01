@@ -70,6 +70,7 @@ class Scene:
     posts: tuple = ()             # (x0, y0, x1, y1) in feet, hiding the ball
     details: bool = False         # draw objects in the background
     bump: tuple | None = None     # (time, dx, dy): the camera jumps by some pixels
+    boards: tuple = ()            # (x0, y0, x1, y1) in feet: still things behind the ball with a color like the ball's
     effects: tuple = ()           # Light below: things that are not balls
 
     def to_px(self, p):
@@ -180,6 +181,9 @@ def frames(scene: Scene, seed: int = 0):
         for _ in range(45):
             x, y, a, b = (int(v) for v in rng.uniform([0, 0, 15, 15], [w, h, 90, 70]))
             cv2.rectangle(back, (x, y), (x + a, y + b), tuple(int(v) for v in rng.integers(40, 170, 1).repeat(3)), -1)
+    for x0, y0, x1, y1 in scene.boards:
+        corners = [scene.to_px(p) for p in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+        cv2.fillPoly(back, [np.round(corners).astype(np.int32)], (70, 190, 205))
     if scene.decoy:
         _draw_ball(back, [np.array([0.93 * w, 0.09 * h])], r, 1.0)
     noises = [rng.integers(0, 7, (h, w, 3), np.uint8) for _ in range(4)]

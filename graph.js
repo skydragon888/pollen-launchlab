@@ -183,6 +183,14 @@ function widen(a, b, span) {
 }
 
 // Calls `f` as soon as the colors of the page change. `e` has the page's text color, and any change of it is a transition.
+function shade(e, name) {  // a color of the page (see colors.py), as the theme has it now
+  const probe = e.appendChild(document.createElement("i"));
+  probe.style.color = `var(--${name})`;
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return color;
+}
+
 function onTheme(e, f) {
   e.classList.add("theme-watch");
   for (const name of ["transitionend", "transitioncancel"]) {

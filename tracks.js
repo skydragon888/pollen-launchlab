@@ -1,6 +1,6 @@
 // The Rejected tab: a Plotly chart of every path over the video frame, and a table, sharing one selection. Hovering,
 // selecting and filtering happen here. Python hears only about Add Back, Reject Again and Undo. outbox.js and graph.js come first.
-const POLLEN = "#F2B400", INK = "rgba(20, 16, 8, .8)", GREEN = "#4ADE9C", WHITE = "#fff";
+const INK = "rgba(20, 16, 8, .8)", WHITE = "#fff";
 const REACH = 14;    // how near to a path the mouse must be, in screen pixels
 
 export default function ({ data, parentElement, setStateValue }) {
@@ -38,6 +38,7 @@ class Tracks {
       if (hit) this.toggle(hit.item, true);
     };
     window.addEventListener("pointerup", this.release, true);
+    onTheme(this.chart, () => this.draw());
     this.watch = new ResizeObserver(() => this.plan());
     this.watch.observe(this.chart);
     this.paper = () => { this.printing = 660; this.draw(); };
@@ -225,7 +226,7 @@ class Tracks {
     const i = this.hovered;
     this.chart.classList.toggle("faded", !!i);
     if (!i) return this.over.replaceChildren();
-    const { x0, y0, kx, ky } = this.view(), color = i.added ? GREEN : POLLEN;
+    const { x0, y0, kx, ky } = this.view(), color = shade(this.chart, i.added ? "green-mark" : "yellow-solid");
     const points = i.x.map((x, n) => `${((x - x0) * kx).toFixed(1)},${((i.y[n] - y0) * ky).toFixed(1)}`);
     if (points.length === 1) points.push(points[0]);
     this.over.replaceChildren(...[[INK, 10], [this.chosen.has(i.key) ? WHITE : INK, 8], [color, 5]].map(([stroke, width]) => {
@@ -252,6 +253,7 @@ class Tracks {
       for (const i of items) { x.push(...i.x, null); y.push(...i.y, null); }
       return { type: "scatter", mode: "lines+markers", x, y, hoverinfo: "skip", line: { color, width: size }, marker: { color, size: size + 2, line: { width: 0 } } };
     };
+    const POLLEN = shade(this.chart, "yellow-solid"), GREEN = shade(this.chart, "green-mark");
     const on = this.shown.filter((i) => this.chosen.has(i.key)), off = this.shown.filter((i) => !this.chosen.has(i.key));
     const back = (i) => i.added, not = (i) => !i.added;
     const traces = [path(off, INK, 5), path(off.filter(not), POLLEN, 2), path(off.filter(back), GREEN, 2),

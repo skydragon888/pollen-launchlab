@@ -15,7 +15,7 @@ import video as vid
 def tracks_of(tmp_path, scene, roi=None, **kw):
     v = vid.open_video(synth.write(tmp_path / "c.mov", scene, **kw))
     t = vid.frame_times(v, scene.capture_fps).t
-    return tr.link_tracks(tr.detect_video(v.path, *verify.HSV, 5, roi), t, scene.ppi), t
+    return tr.link_tracks(tr.detect_video(v, *verify.HSV, 5, roi), t, scene.ppi), t
 
 
 @pytest.fixture(scope="module")
@@ -256,7 +256,7 @@ def test_every_track_is_a_shot_or_rejected(stray):
 def test_reentry_is_joined_marked_and_can_be_split(tmp_path):
     scene = verify.lob_scene(60)
     v = vid.open_video(synth.write(tmp_path / "c.mov", scene))
-    t, found = vid.frame_times(v, 60).t, tr.detect_video(v.path, *verify.HSV, 5)
+    t, found = vid.frame_times(v, 60).t, tr.detect_video(v, *verify.HSV, 5)
     g, bounds = tr.Geometry(scene.ppi), (0, 0, *scene.size)
     shots = tr.find_shots(tr.link_tracks(found, t, g, bounds=bounds), t, g)
     assert len(shots) == 2 and all(len(s.joins) == 1 for s in shots)

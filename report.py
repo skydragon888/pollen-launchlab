@@ -20,10 +20,13 @@ from reportlab.pdfbase.ttfonts import TTFError, TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import CondPageBreak, Flowable, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+import colors
 import tracker as tr
 
 INK, MUTED, LINE, QUIET = HexColor("#2A251D"), HexColor("#6B6458"), HexColor("#D8D0BF"), HexColor("#F3EFE6")
-POLLEN, AMBER, BAND, CURVE = HexColor("#F2B400"), HexColor("#A86F00"), HexColor("#FFF3CC"), HexColor("#9B9384")
+# Paper is white, so the PDF uses the light theme.
+POLLEN, AMBER, BAND = (HexColor(colors.LIGHT["yellow"][k]) for k in ("solid", "text", "back"))
+CURVE = HexColor("#9B9384")
 MARGIN = 0.75 * inch
 WIDTH = letter[0] - 2 * MARGIN
 

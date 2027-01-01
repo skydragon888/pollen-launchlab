@@ -15,7 +15,7 @@ import video as vid
 def found(folder, ball, fps=60, seconds=0.9):
     scene = synth.Scene([ball], fps, seconds, launcher=False, decoy=False)
     v = vid.open_video(synth.write(folder / "c.mov", scene))
-    return tr.detect_video(v.path, *verify.HSV, 5), vid.frame_times(v, fps).t, tr.Geometry(scene.ppi), (0, 0, *scene.size)
+    return tr.detect_video(v, *verify.HSV, 5), vid.frame_times(v, fps).t, tr.Geometry(scene.ppi), (0, 0, *scene.size)
 
 
 def widen(detections, frames, by):

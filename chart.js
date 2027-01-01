@@ -75,15 +75,16 @@ class Chart {
   draw() {
     const d = this.d, width = this.printing || this.plot.clientWidth;
     if (!d || !this.Plotly || this.closed || !width) return;  // a tab that is not open has no width
-    const style = getComputedStyle(this.plot), ink = this.printing ? "#2A251D" : style.color;
+    const style = getComputedStyle(this.plot), dark = !this.printing && parseInt(style.color.match(/\d+/)) > 128;
+    const colors = Object.entries(d.swap).map(([name, pair]) => [name, pair[+dark]]), ink = colors[0][1];
     const look = JSON.stringify([d, width, ink, style.backgroundColor]);
     if (look === this.look) return;
     this.look = look;
-    const { data, layout } = JSON.parse(d.figure.replaceAll(d.ink, ink));
+    const { data, layout } = JSON.parse(colors.reduce((text, [name, color]) => text.replaceAll(name, color), d.figure));
     const fit = (size) => this.graph.fit({ limits: d.limits, equal: d.equal, context: d.context, size });
     const m = layout.margin, room = [width - m.l - m.r, d.height - m.t - m.b], range = fit(room);
     Object.assign(layout, { width, height: d.height, dragmode: false, hoverdistance: 12, font: { ...layout.font, color: ink },
-      hoverlabel: { bgcolor: style.backgroundColor, bordercolor: "#B87A00", font: { color: ink, size: 13 } } });
+      hoverlabel: { bgcolor: style.backgroundColor, bordercolor: colors[2][1], font: { color: ink, size: 13 } } });
     Object.assign(layout.xaxis, { range: range.x, autorange: false, fixedrange: true });
     Object.assign(layout.yaxis, { range: range.y, autorange: false, fixedrange: true });
     this.Plotly.react(this.plot, data, layout, FIXED);

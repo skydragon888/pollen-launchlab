@@ -14,15 +14,17 @@ import plotly
 import streamlit as st
 from streamlit.runtime import get_instance
 
+import colors
+
 FOLDER = Path(__file__).parent
-# The colors are set in app.py, once for the whole page.
+# The colors are set once for the whole page (see colors.py).
 TAG_CSS = """
 .tag {display: inline-block; font-size: .78rem; font-weight: 600; line-height: 1.35; padding: .08rem .55rem; border-radius: 1rem; white-space: nowrap}
-.tag.green {background: var(--done-back); color: var(--done-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--done-text) 35%, transparent)}
-.tag.outline {background: transparent; color: var(--done-text); box-shadow: inset 0 0 0 1.5px var(--done-text)}
+.tag.green {background: var(--green-back); color: var(--green-text); box-shadow: inset 0 0 0 1px var(--green-line)}
+.tag.outline {background: transparent; color: var(--green-text); box-shadow: inset 0 0 0 1.5px var(--green-text)}
 .tag.gray {background: var(--chip); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent)}
-.tag.red {background: var(--bad-back); color: var(--bad-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad-text) 35%, transparent)}
-.tag.yellow {background: var(--chosen); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 25%, transparent)}
+.tag.red {background: var(--red-back); color: var(--red-text); box-shadow: inset 0 0 0 1px var(--red-line)}
+.tag.yellow {background: var(--yellow-back); color: var(--yellow-text); box-shadow: inset 0 0 0 1px var(--yellow-line)}
 """
 PICKER_CSS = TAG_CSS + """
 * {box-sizing: border-box}
@@ -46,15 +48,15 @@ TRACKS_CSS = """
 .rj select, .rj input[type="number"] {font: inherit; color: var(--ink); background: var(--st-secondary-background-color); border: 1px solid var(--st-border-color);
         border-radius: .5rem; padding: .35rem .5rem; height: 2.3rem}
 .rj input[type="number"] {width: 5.2rem}
-.rj input[type="checkbox"] {accent-color: #F2B400; width: 1.05rem; height: 1.05rem; margin: 0; cursor: pointer}
+.rj input[type="checkbox"] {accent-color: var(--yellow-solid); width: 1.05rem; height: 1.05rem; margin: 0; cursor: pointer}
 .rj input.rj-only {appearance: none; width: 2.1rem; height: 1.15rem; border-radius: 1rem; background: var(--chip); border: 1px solid var(--st-border-color); position: relative}
 .rj input.rj-only::before {content: ""; position: absolute; width: .85rem; height: .85rem; top: .08rem; left: .1rem; border-radius: 50%; background: var(--muted); transition: left .12s}
-.rj input.rj-only:checked {background: #F2B400} .rj input.rj-only:checked::before {left: 1.03rem; background: var(--dark)}
+.rj input.rj-only:checked {background: var(--yellow-solid)} .rj input.rj-only:checked::before {left: 1.03rem; background: var(--dark)}
 .rj button {font: inherit; font-size: .95rem; color: var(--ink); background: transparent; border: 1px solid var(--st-border-color); border-radius: .6rem; min-height: 2.4rem; padding: .3rem .85rem; cursor: pointer}
 .rj button:enabled:hover {border-color: var(--st-primary-color)}
 .rj button:disabled {opacity: .45; cursor: not-allowed}
-.rj button.rj-back:enabled {background: #F2B400; border-color: #F2B400; color: var(--dark); font-weight: 650}
-.rj :is(button, select, input):focus-visible {outline: 2px solid #F2B400; outline-offset: 1px}
+.rj button.rj-back:enabled {background: var(--yellow-solid); border-color: var(--yellow-solid); color: var(--dark); font-weight: 650}
+.rj :is(button, select, input):focus-visible {outline: 2px solid var(--yellow-solid); outline-offset: 1px}
 .rj-count, .rj-none {color: var(--muted); font-size: .88rem}
 .rj-chart {position: relative; width: 100%} .rj-chart.hit, .rj-chart.hit * {cursor: pointer !important}
 .rj-over {position: absolute; left: 0; pointer-events: none; overflow: hidden} .rj-chart.faded .scatterlayer {opacity: .22}
@@ -66,7 +68,7 @@ TRACKS_CSS = """
 .rj thead th {position: sticky; top: 0; z-index: 1; background: var(--quiet); text-align: left; font-weight: 600; padding: .45rem .55rem; border: none; white-space: nowrap}
 .rj tbody td {padding: .35rem .55rem; border: none; border-top: 1px solid var(--st-border-color); vertical-align: middle}
 .rj .num {text-align: right; font-variant-numeric: tabular-nums}
-.rj tbody tr {cursor: pointer} .rj tbody tr.over {background: var(--quiet)} .rj tbody tr.on {background: color-mix(in srgb, #F2B400 22%, transparent)}
+.rj tbody tr {cursor: pointer} .rj tbody tr.over {background: var(--quiet)} .rj tbody tr.on {background: color-mix(in srgb, var(--yellow-solid) 22%, transparent)}
 .rj img {display: block; border-radius: .25rem; max-width: none}
 .rj-shot {display: block; margin-top: .15rem; color: var(--muted); white-space: nowrap}
 @media print {
@@ -101,19 +103,21 @@ TRACKS_HTML = """
 """
 
 
-INK = "#010203"  # stands for the page's text color in a figure, which is another one in each theme
+# These stand for a color in a figure, which is another one in each theme: the page's text, and the yellow of dots and of their edges.
+INK, SOLID, EDGE = "#010203", "#010204", "#010205"
+SWAP = {INK: ("#2A251D", "#F1EBDD"), SOLID: colors.PAIRS["yellow-solid"], EDGE: colors.PAIRS["yellow-text"]}
 GRAPH_CSS = """
 .theme-watch {transition: color 1ms}
 .graph {cursor: grab; border-radius: .4rem} .graph :is(.draglayer, .draglayer *) {cursor: inherit !important}
-.graph.scrolls {box-shadow: 0 0 0 2px #F2B400} .graph.hit, .graph.hit * {cursor: pointer !important}
+.graph.scrolls {box-shadow: 0 0 0 2px var(--yellow-solid)} .graph.hit, .graph.hit * {cursor: pointer !important}
 .graph-moving, .graph-moving * {cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important}
 .graph-bar {display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; margin: 0 0 .35rem; font-size: .82rem; color: var(--muted)}
-.graph-hint {flex: 1 1 12rem} .graph-state {color: var(--ink); background: var(--chosen); border-radius: 1rem; padding: .05rem .6rem; font-weight: 600}
+.graph-hint {flex: 1 1 12rem} .graph-state {color: var(--ink); background: var(--yellow-back); border-radius: 1rem; padding: .05rem .6rem; font-weight: 600}
 .graph-state[hidden] {display: none}
 .graph-buttons {display: flex; gap: .3rem}
 .graph-bar .graph-buttons button {font: inherit; font-size: .9rem; font-weight: 600; min-width: 2rem; min-height: 1.9rem; padding: .1rem .6rem; color: var(--ink); cursor: pointer;
         background: var(--st-secondary-background-color); border: 1px solid var(--st-border-color); border-radius: .5rem}
-.graph-bar .graph-buttons button:hover {border-color: var(--st-primary-color)} .graph-bar .graph-buttons button:focus-visible {outline: 2px solid #F2B400; outline-offset: 1px}
+.graph-bar .graph-buttons button:hover {border-color: var(--st-primary-color)} .graph-bar .graph-buttons button:focus-visible {outline: 2px solid var(--yellow-solid); outline-offset: 1px}
 .graph-legend {display: flex; flex-wrap: wrap; gap: .15rem 1rem; margin: 0 0 .3rem; font-size: .84rem; color: var(--ink)}
 .graph-legend span {display: inline-flex; align-items: center; gap: .4rem} .graph-legend i {display: block; flex: none; box-sizing: border-box}
 .graph-legend i.dot {width: .75rem; height: .75rem; border-radius: 50%; border: 2px solid} .graph-legend i.line {width: 1.5rem; border-top: 2.5px solid}
@@ -130,9 +134,9 @@ button {position: absolute; top: 0; width: 1.5rem; height: 1.5rem; margin-left: 
 button::before {content: ""; position: absolute; left: 50%; top: 0; width: 2px; height: .5rem; margin-left: -1px; background: var(--muted)}
 button::after {content: ""; position: absolute; left: 50%; top: .4rem; width: .75rem; height: .75rem; transform: translateX(-50%); border-radius: 50%; box-sizing: border-box;
         background: light-dark(#fff, #242019); border: 2px solid var(--muted)}
-button:is(.over, :focus-visible)::after {border-color: light-dark(#A86F00, #F2B400); box-shadow: 0 0 0 3px color-mix(in srgb, #F2B400 35%, transparent)}
-button.on {z-index: 1} button.on::before {background: light-dark(#A86F00, #F2B400)}
-button.on::after {width: 1rem; height: 1rem; background: #F2B400; border-color: light-dark(#7A5200, #FFE7A3)}
+button:is(.over, :focus-visible)::after {border-color: var(--yellow-text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--yellow-solid) 35%, transparent)}
+button.on {z-index: 1} button.on::before {background: var(--yellow-text)}
+button.on::after {width: 1rem; height: 1rem; background: var(--yellow-solid); border-color: var(--yellow-text)}
 """
 
 
@@ -147,7 +151,7 @@ td {padding: .4rem .55rem; border-top: 1px solid var(--st-border-color); white-s
 button {font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer}
 .help {display: inline-grid; place-items: center; width: 1rem; height: 1rem; margin-left: .35rem; border: 1px solid var(--muted); border-radius: 50%;
        font-size: .68rem; color: var(--muted); cursor: help}
-:is(button, .help):focus-visible {outline: 2px solid #F2B400; outline-offset: 1px}
+:is(button, .help):focus-visible {outline: 2px solid var(--yellow-solid); outline-offset: 1px}
 .tip {position: fixed; inset: auto; margin: 0; max-width: 22rem; padding: .5rem .7rem; border: 1px solid var(--muted); border-radius: .5rem; font-size: .87rem;
       line-height: 1.45; color: var(--ink); background: light-dark(#fff, #242019); box-shadow: 0 4px 16px rgba(0, 0, 0, .3)}
 @media print {
@@ -291,18 +295,22 @@ def legend_of(figure):
             band = d.type == "rect"
             out.append({"kind": "band" if band else "dash", "name": d.name, "color": d.line.color,
                         "fill": f"color-mix(in srgb, {d.fillcolor} {d.opacity * 100:.0f}%, transparent)" if band else ""})
-    return [{**i, "color": "currentColor" if i["color"] == INK else i["color"]} for i in out]
+    for i in out:
+        for k in ("color", "fill"):
+            for name, css in ((INK, "currentColor"), (SOLID, "var(--yellow-solid)"), (EDGE, "var(--yellow-text)")):
+                i[k] = (i[k] or "").replace(name, css)
+    return out
 
 
 def graph(key, figure, label, limits, context, height, equal=False, numbers=False, paper=690, shots=(), on_pick=None):
     """A chart that can be moved and zoomed within `limits` (see graph.js). The view is kept until `context` changes.
 
     `equal`: both scales stay the same. `numbers`: the x-axis has shot numbers, and as many are labeled as fit. `paper` is the
-    width when printing. `shots` are the keys of all shots: a click on one calls `on_pick(key)`. The color INK in the figure becomes the text color of the page, in either theme.
+    width when printing. `shots` are the keys of all shots: a click on one calls `on_pick(key)`. The colors in SWAP become the ones of the theme.
     """
     changed, ack = _listener(key, str(context), lambda n: on_pick(shots[n - 1]) if on_pick and isinstance(n, int) and 0 < n <= len(shots) else None)
     _chart(key=key, on_edit_change=changed, data={"ack": ack, "picks": on_pick is not None, "figure": figure.to_json(), "label": label, "limits": limits, "context": str(context), "height": height, "legend": legend_of(figure),
-                          "equal": equal, "numbers": numbers, "paper": paper, "ink": INK, "plotly": _plotly_url()})
+                          "equal": equal, "numbers": numbers, "paper": paper, "swap": SWAP, "plotly": _plotly_url()})
 
 
 def frame_marks(key, frames, now, last, on_pick, context):

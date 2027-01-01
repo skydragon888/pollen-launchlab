@@ -86,18 +86,9 @@ def run(video, search: Search, capture_fps):
             return
 
 
-def _middle(frames):
-    """The median of five pictures, which is the background wherever something only passes by."""
-    a, b, c, d, e = frames
-    low, high = cv2.min, cv2.max
-    a, b, d, e = low(a, b), high(a, b), low(d, e), high(d, e)
-    x, y = high(a, d), low(b, e)  # without the lowest and the highest of the four
-    return high(low(x, y), low(high(x, y), c))
-
-
 def flying(frames, dt) -> list:
     """Balls in midair in a burst of 5 frames, `dt` seconds apart: (score, which frame, x, y, radius)."""
-    back = _middle(frames)
+    back = tr.middle(frames)
     yellow = [cv2.inRange(cv2.cvtColor(f, cv2.COLOR_BGR2HSV), LOWER, UPPER) for f in frames]
     rows = []
     for f, y in zip(frames, yellow):

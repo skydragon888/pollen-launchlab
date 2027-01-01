@@ -107,7 +107,7 @@ def run_case(name):
         v = vid.open_video(synth.write(Path(folder) / "clip.mov", scene, **write_kw))
         t = vid.frame_times(v, scene.capture_fps).t
         geom = calibrate(scene)
-        tracks = tr.link_tracks(tr.detect_video(v.path, *HSV, 5), t, geom, bounds=(0, 0, *scene.size))
+        tracks = tr.link_tracks(tr.detect_video(v, *HSV, 5), t, geom, bounds=(0, 0, *scene.size))
     if make == "drop":
         d = tr.drop_test(tracks, t, geom)
         return name, "drop", d and d.g, None

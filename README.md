@@ -107,15 +107,18 @@ cannot press *Next* yet, the message beside it says what is missing. **Show All 
    - Up to 5 such frames are marked with dots under the slider. Click a dot, or use *Previous Suggestion* and *Next Suggestion*.
    - The search takes a few seconds, up to half a minute for a long video. You can keep working meanwhile.
    - Once you move the slider yourself, the frame never moves by itself.
-   - *Draw Region* limits the search to a box.
+   - *Draw Region* limits the search to a box. You don't need it for speed.
 4. **Find Shots.** Draw a box around the launcher, then press *Track All Shots*.
    - Only shots that start inside this **launch zone** count. Without one, bounces and balls seen twice may be counted too.
    - Check the box if the reference object was in line with the ball's path.
    - Optionally enter how many balls you launched. The app warns you if it counts a different number.
+   - A bar shows the time left. **Cancel** stops tracking and keeps your earlier results. Changing something else on the page stops it too.
+   - See [How long tracking takes](#how-long-tracking-takes).
 5. **Results.** The averages come first, then **Things to Check**, charts, a table and trajectories.
    - Open *Things to Check* to see every warning in one place.
    - If something could make the speeds or angles wrong, a note under that average says so.
    - Click a shot in any graph to open it in step 6.
+   - If a warning is about several shots, **Review These** goes through them one at a time.
 6. **Review and Correct.** Pick a shot and check that the white dots follow the ball. You can delete a point, set where the flight starts and
    ends, split a joined shot, or make an overlay video.
    - *Previous Shot* and *Next Shot* go through the shots one by one.
@@ -219,7 +222,7 @@ A flight goes from the release until the ball lands, bounces, hits something or 
 | Point | Meaning |
 |---|---|
 | **White** | Used for the speed and angle |
-| **Orange ring** | In the flight, but not used for the speed and angle. Most are simply later than the early window |
+| **Yellow ring** | In the flight, but not used for the speed and angle. Most are simply later than the early window |
 | **Gray ring** | Outside the flight. **Click it to see why** |
 | **Red cross** | Deleted by you |
 
@@ -296,6 +299,15 @@ The app checks that each shot moves like a flying ball.
 
 Projects from version 2.4 or earlier get most of this right away. Track the video again to also filter out the flashes.
 
+### How long tracking takes
+
+A 2-minute phone video at 60 fps (6,903 frames, HDR) takes about 1 minute on a Mac with an M4 chip. Slower computers need longer.
+
+- **No frame is skipped.** The app checks a small copy of every frame for movement, then measures the ball at full size only where something moved.
+- **Yellow things that stay still are ignored,** such as wood, desks or a robot. A ball that passes in front of them is still followed.
+- **Only a new color or region needs the video again.** Changing the launch zone, minimum travel, exit speed or fit settings reuses the ball
+  positions. The app also remembers the last 4 color and region settings until you close it.
+
 ### Rejected tracks
 
 The *Rejected* tab shows every track that was not counted, drawn over the video and listed in a table with the reason.
@@ -312,12 +324,14 @@ The *Rejected* tab shows every track that was not counted, drawn over the video 
 ### Checks the app makes for you
 
 - **Joined shots.** If a ball leaves the frame and comes back, or is hidden for a moment, the pieces become one shot when the later
-  piece is where gravity and drag say it should be. Joined shots are marked "Check", and you can split them. A ball that
-  bounces while out of sight is not joined, because its motion no longer matches.
+  piece is where gravity and drag say it should be. If both pieces
+  clearly lie on one path, the shot only gets a small note. If the app is not sure, it asks you to check the shot, and the table says "Check".
+  You can split any joined shot in step 6. A ball that bounces while out of sight is not joined, because its motion no longer matches.
 - **Balls seen again.** A ball can leave over the top of the picture and come back. The app follows it, so it counts once, and measures only
   the launch. The table says "Seen again", and you can split it in step 6. A ball that looks bigger in front of something dark, such as a TV, is
   followed too, and its flight goes on. A bounce that is found later can still count as a shot, so draw a launch zone.
 - **Shot count.** You get a warning if the count differs from the number of balls you entered.
+- **Color too wide.** You get a warning if the color setting picks up so much that a ball could be missed. The app never changes the setting itself.
 - **Moved camera.** The background is compared with the picture you calibrated on. A very plain background cannot be
   checked, and the app says so.
 - **Scale.** The ball size check shows the middle value of several clear frames, and warns you, with likely causes, if the ball is more
@@ -357,32 +371,32 @@ balls have holes, glare, motion blur and floor bounces, and start hidden behind 
 
 | Case | Shots counted | Early window: speed | angle | Drag model: speed | angle |
 |---|---|---|---|---|---|
-| 30 fps, no drag | 4 of 4 | 0.2% | 0.07° | 0.0% | 0.01° |
-| 30 fps, drag | 4 of 4 | 0.6% | 0.11° | 0.0% | 0.01° |
-| 60 fps, no drag | 4 of 4 | 0.2% | 0.10° | 0.0% | 0.01° |
-| 60 fps, drag | 4 of 4 | 0.6% | 0.20° | 0.0% | 0.00° |
-| 240 fps, no drag | 4 of 4 | 0.2% | 0.06° | 0.0% | 0.00° |
-| 240 fps, drag | 4 of 4 | 0.9% | 0.14° | 0.0% | 0.00° |
-| 60 fps, 3 balls in the air | 3 of 3 | 0.4% | 0.12° | 0.1% | 0.01° |
-| 240 fps, 3 balls in the air | 3 of 3 | 0.5% | 0.05° | 0.0% | 0.00° |
-| 60 fps, frames missing (VFR) | 4 of 4 | 0.6% | 0.20° | 0.0% | 0.01° |
-| 60 fps, camera tilted 6° | 4 of 4 | 0.6% | 0.21° | 0.1% | 0.01° |
-| 60 fps, heavy blur (1/120 s) | 4 of 4 | 0.5% | 0.19° | 0.1% | 0.01° |
-| 240 fps played at 30, HEVC | 4 of 4 | 0.9% | 0.07° | 0.1% | 0.00° |
-| 60 fps, angled view (30°) | 4 of 4 | 1.7% | 0.18° | 1.2% | 0.04° |
-| 60 fps, leaves and re-enters | 2 of 2 | 0.5% | 0.10° | 0.0% | 0.00° |
-| 60 fps, floor bounce | 2 of 2 | 0.3% | 0.21° | 0.1% | 0.00° |
-| 60 fps, hidden behind a post | 2 of 2 | 0.4% | 0.10° | 0.0% | 0.01° |
-| 240 fps, angled view (30°) | 4 of 4 | 1.9% | 0.20° | 1.2% | 0.04° |
-| 240 fps, leaves and re-enters | 2 of 2 | 1.0% | 0.09° | 0.0% | 0.00° |
-| 240 fps, floor bounce | 2 of 2 | 0.2% | 0.19° | 0.0% | 0.01° |
-| 240 fps, hidden behind a post | 2 of 2 | 0.4% | 0.15° | 0.0% | 0.00° |
-| 60 fps, flicker and glare | 4 of 4 | 0.7% | 0.20° | 0.0% | 0.01° |
-| 240 fps, flicker and glare | 4 of 4 | 0.8% | 0.08° | 0.0% | 0.00° |
+| 30 fps, no drag | 4 of 4 | 0.0% | 0.05° | 0.1% | 0.01° |
+| 30 fps, drag | 4 of 4 | 0.6% | 0.10° | 0.0% | 0.01° |
+| 60 fps, no drag | 4 of 4 | 0.1% | 0.03° | 0.0% | 0.01° |
+| 60 fps, drag | 4 of 4 | 0.6% | 0.07° | 0.0% | 0.00° |
+| 240 fps, no drag | 4 of 4 | 0.2% | 0.02° | 0.0% | 0.00° |
+| 240 fps, drag | 4 of 4 | 0.9% | 0.10° | 0.0% | 0.00° |
+| 60 fps, 3 balls in the air | 3 of 3 | 0.4% | 0.08° | 0.0% | 0.00° |
+| 240 fps, 3 balls in the air | 3 of 3 | 0.5% | 0.09° | 0.0% | 0.00° |
+| 60 fps, frames missing (VFR) | 4 of 4 | 0.6% | 0.06° | 0.0% | 0.00° |
+| 60 fps, camera tilted 6° | 4 of 4 | 0.6% | 0.08° | 0.0% | 0.01° |
+| 60 fps, heavy blur (1/120 s) | 4 of 4 | 0.7% | 0.06° | 0.0% | 0.01° |
+| 240 fps played at 30, HEVC | 4 of 4 | 0.9% | 0.09° | 0.1% | 0.00° |
+| 60 fps, angled view (30°) | 4 of 4 | 1.6% | 0.09° | 1.2% | 0.04° |
+| 60 fps, leaves and re-enters | 2 of 2 | 0.4% | 0.04° | 0.0% | 0.00° |
+| 60 fps, floor bounce | 2 of 2 | 0.2% | 0.01° | 0.0% | 0.00° |
+| 60 fps, hidden behind a post | 2 of 2 | 0.3% | 0.02° | 0.0% | 0.01° |
+| 240 fps, angled view (30°) | 4 of 4 | 1.7% | 0.15° | 1.2% | 0.04° |
+| 240 fps, leaves and re-enters | 2 of 2 | 0.9% | 0.10° | 0.0% | 0.00° |
+| 240 fps, floor bounce | 2 of 2 | 0.2% | 0.10° | 0.1% | 0.01° |
+| 240 fps, hidden behind a post | 2 of 2 | 0.4% | 0.08° | 0.0% | 0.00° |
+| 60 fps, flicker and glare | 4 of 4 | 0.6% | 0.10° | 0.0% | 0.01° |
+| 240 fps, flicker and glare | 4 of 4 | 0.9% | 0.07° | 0.1% | 0.00° |
 
 The angled view uses corners clicked to the nearest pixel, which causes most of its larger error.
 
-Drop test (true value 32.2): 32.4 ft/s² at 30 fps, 32.4 ft/s² at 60 fps, 32.2 ft/s² at 240 fps.
+Drop test (true value 32.2): 32.1 ft/s² at 30 fps, 32.1 ft/s² at 60 fps, 32.2 ft/s² at 240 fps.
 
 The ± was checked too, on 157 random launches in synthetic videos at 30 to 240 fps with different blur, over a third of them noisy and very
 short. The true speed was inside the ± in 92% of them, and the true angle in 96%.
@@ -406,10 +420,11 @@ camera all add error. The drag model looks nearly perfect here partly because th
 | `Start Pollen LaunchLab.command`, `.bat` | Start the app with a double-click, on a Mac or on Windows |
 | `start.py` | What both start files run: first-time setup, then the app |
 | `app.py` | The page and its steps |
+| `colors.py` | The one green, yellow and red used everywhere |
 | `canvas.py`, `canvas.js` | Drawing on the video frame in the browser |
 | `graph.js`, `chart.js` | Moving and zooming every graph, and drawing the charts |
 | `review.py`, `picker.js`, `shottable.js`, `tracks.js`, `marks.js`, `outbox.js` | The shot list and shot table with tags, the Rejected tab, and the suggested frames |
-| `video.py` | Decoding, FFmpeg conversion, frame timing |
+| `video.py` | Fast decoding, FFmpeg conversion, frame timing |
 | `suggest.py` | Finding frames with a ball in midair |
 | `tracker.py` | Detection, tracking, fits, drop test |
 | `project.py` | Saving and opening project files |

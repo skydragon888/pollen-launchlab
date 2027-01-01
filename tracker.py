@@ -5,7 +5,10 @@ and seconds with y up.
 """
 from __future__ import annotations
 
+import time
+from collections import deque
 from dataclasses import dataclass, field, replace
+from math import hypot, sqrt
 
 import cv2
 import numpy as np
@@ -43,11 +46,12 @@ G_RANGE = (8.0, 80.0)    # ft/s^2. Wide, because balls that fly toward or away f
 ENOUGH = 6               # with fewer points than this, a flight is never rejected for how it moves
 
 WIDE = 2.4               # a flight may be followed through blobs up to this many times too wide for the ball
-# Blob columns. EDGE is 1 if cut off by the border, and in a track 2 for a blob that is too wide: both only help to
-# follow the ball and are never measured. CHANGE is NaN if not measured: in the first frame, for a blob that stays in place or
+# Blob columns. EDGE is 1 if cut off by the border, in a track 2 for a blob that is too wide, and 3 (IN_FRONT) for a ball cut
+# out of something behind it in the same color: these help to follow the ball. 1 and 3 are never measured. CHANGE is NaN if not measured: in the first frame, for a blob that stays in place or
 # has the wrong shape, and in projects saved before it existed.
 X, Y, AREA, MINOR, MAJOR, EDGE, SOLIDITY, FILL, DIAM, CHANGE = range(10)
 COLUMNS = 10
+IN_FRONT = 3
 
 
 # ------------------------------------------------------------------ geometry
@@ -180,31 +184,42 @@ def _true_diameter(frame, raw, comp) -> float:
     return float(np.sqrt(4 / np.pi * ((inner > 0).sum() + alpha.sum())))
 
 
-def find_blobs(frame, raw, solid, min_area=12, limit=40) -> np.ndarray:
-    height, width = solid.shape
+def _components(solid, min_area=12, limit=40):
+    """(label image, rows of label, x, y, width, height, area, center x, center y) of the largest connected parts."""
     n, labels, stats, centers = cv2.connectedComponentsWithStats(solid, connectivity=8)
-    keep = [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] >= min_area]
-    keep = sorted(keep, key=lambda i: -stats[i, cv2.CC_STAT_AREA])[:limit]
-    rows = []
-    for i in keep:
-        x, y, w, h, area = (int(v) for v in stats[i])
-        # Margin of 6 so the surroundings are available for the diameter.
-        x0, y0, x1, y1 = max(0, x - 6), max(0, y - 6), min(width, x + w + 6), min(height, y + h + 6)
-        comp = (labels[y0:y1, x0:x1] == i).astype(np.uint8) * 255
-        ys, xs = np.nonzero(comp)
-        # Sides of the equivalent ellipse, valid for motion-blurred streaks too.
-        cov = np.cov(np.vstack([xs, ys])) + np.eye(2) / 12
-        minor, major = 4 * np.sqrt(np.clip(np.linalg.eigvalsh(cov), 1e-6, None))
-        contour = max(cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=len)
-        hull = np.zeros_like(comp)
-        cv2.fillConvexPoly(hull, cv2.convexHull(contour), 255)
-        edge = x <= 1 or y <= 1 or x + w >= width - 1 or y + h >= height - 1
-        diam = np.nan
-        if not edge and major < SHARP * minor and area >= 40:
-            diam = _true_diameter(frame[y0:y1, x0:x1].astype(float), raw[y0:y1, x0:x1], comp)
-        rows.append((*centers[i], area, minor, major, edge, area / max(1, (hull > 0).sum()),
-                     area / (np.pi / 4 * minor * major), diam, np.nan))
-    return np.array(rows, float).reshape(-1, COLUMNS)
+    area = stats[1:, cv2.CC_STAT_AREA]
+    keep = 1 + np.argsort(-area, kind="stable")[:limit]
+    keep = keep[stats[keep, cv2.CC_STAT_AREA] >= min_area]
+    return labels, np.column_stack([keep, stats[keep], centers[keep]])
+
+
+def _blob(part, raw, labels, c, shape) -> tuple:
+    """One row of blob columns. `part(y0, y1, x0, x1)` gives a piece of the frame."""
+    height, width = shape
+    i, x, y, w, h, area = (int(v) for v in c[:6])
+    # Margin of 6 so the surroundings are available for the diameter.
+    x0, y0, x1, y1 = max(0, x - 6), max(0, y - 6), min(width, x + w + 6), min(height, y + h + 6)
+    comp = (labels[y0:y1, x0:x1] == i).astype(np.uint8) * 255
+    ys, xs = np.nonzero(comp)
+    # Sides of the equivalent ellipse, valid for motion-blurred streaks too.
+    xs, ys = xs - xs.mean(), ys - ys.mean()
+    a, b, d = xs @ xs / (area - 1) + 1 / 12, xs @ ys / (area - 1), ys @ ys / (area - 1) + 1 / 12
+    middle, half = (a + d) / 2, np.hypot((a - d) / 2, b)
+    minor, major = 4 * np.sqrt(max(middle - half, 1e-6)), 4 * np.sqrt(max(middle + half, 1e-6))
+    contour = max(cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=len)
+    hull = np.zeros_like(comp)
+    cv2.fillConvexPoly(hull, cv2.convexHull(contour), 255)
+    edge = x <= 1 or y <= 1 or x + w >= width - 1 or y + h >= height - 1
+    diam = np.nan
+    if not edge and major < SHARP * minor and area >= 40:
+        diam = _true_diameter(part(y0, y1, x0, x1).astype(float), raw[y0:y1, x0:x1], comp)
+    return (c[6], c[7], area, minor, major, edge, area / max(1, cv2.countNonZero(hull)), area / (np.pi / 4 * minor * major), diam, np.nan)
+
+
+def find_blobs(frame, raw, solid, min_area=12, limit=40) -> np.ndarray:
+    labels, found = _components(solid, min_area, limit)
+    part = lambda y0, y1, x0, x1: frame[y0:y1, x0:x1]
+    return np.array([_blob(part, raw, labels, c, solid.shape) for c in found], float).reshape(-1, COLUMNS)
 
 
 def detect(frame, lower, upper, kernel, roi=None):
@@ -218,51 +233,258 @@ def detect(frame, lower, upper, kernel, roi=None):
     return raw, solid, blobs
 
 
-def _change(frame, before, blob, light) -> float:
+def _change(frame, before, blob, light, true=lambda part: part) -> float:
     """How much the picture changed under a blob since the frame before, apart from a change of the light.
 
     `light` is how much brighter each color of the whole frame became. Light can also change in one part of the
-    picture only, so the blob's surroundings are tried as well, and the smallest change counts.
+    picture only, so the blob's surroundings are tried as well, and the smallest change counts. `true` gives the right colors.
     """
     r = max(2.0, 0.45 * blob[MINOR])
     x0, y0 = (max(0, int(v - 3 * r)) for v in blob[:2])
     x1, y1 = (int(v + 3 * r) + 2 for v in blob[:2])
-    now, was = frame[y0:y1, x0:x1].astype(float), before[y0:y1, x0:x1].astype(float)
-    yy, xx = np.mgrid[y0:y0 + now.shape[0], x0:x0 + now.shape[1]]
-    away = np.hypot(xx - blob[X], yy - blob[Y])
-    inside, around = away < r, away > 2 * r
+    step = max(1, int(r / 6))  # a part of the pixels is enough for something large
+    now, was = (true(f[y0:y1:step, x0:x1:step]).astype(np.float32) for f in (frame, before))
+    away = (np.arange(now.shape[1]) * step + x0 - blob[X]) ** 2 + ((np.arange(now.shape[0]) * step + y0 - blob[Y]) ** 2)[:, None]
+    inside, around = away < r * r, away > 4 * r * r
     if not inside.any():
         return np.nan
     gains = [np.ones(3), light]
     if around.any():
         gains.append(np.clip((np.median(now[around], 0) + 1) / (np.median(was[around], 0) + 1), 0.25, 4))
-    return min(float(np.percentile(np.abs(now[inside] - np.minimum(was[inside] * g, 255)).max(1), 80)) for g in gains)
+    now, was = now[inside], was[inside]
+    return min(float(np.percentile(np.abs(now - np.minimum(was * g, 255)).max(1), 80)) for g in gains)
 
 
-def _add_changes(blobs, last, frame, before):
+def _brightness(frame, true=lambda part: part):
+    """Typical level of each color in a frame."""
+    return np.median(true(frame[::24, ::24]).reshape(-1, 3), 0)
+
+
+def _add_changes(blobs, last, frame, before, true=lambda part: part, light_of=None):
     """Fill in CHANGE for blobs that could be a ball and were not at the same spot in the frame before."""
-    shaped = (blobs[:, SOLIDITY] > 0.8) & (blobs[:, FILL] > 0.8) | (blobs[:, EDGE] > 0)
+    shaped = np.isnan(blobs[:, CHANGE]) & ((blobs[:, SOLIDITY] > 0.8) & (blobs[:, FILL] > 0.8) | (blobs[:, EDGE] > 0))
     if len(last):
         shaped &= np.hypot(*(blobs[:, None, :2] - last[None, :, :2]).transpose(2, 0, 1)).min(1) > 1
     if shaped.any():
-        light = np.clip((np.median(frame[::16, ::16], (0, 1)) + 1) / (np.median(before[::16, ::16], (0, 1)) + 1), 0.25, 4)
-        blobs[shaped, CHANGE] = [_change(frame, before, b, light) for b in blobs[shaped]]
+        light_of = light_of or (lambda f: _brightness(f, true))
+        light = np.clip((light_of(frame) + 1) / (light_of(before) + 1), 0.25, 4)
+        blobs[shaped, CHANGE] = [_change(frame, before, b, light, true) for b in blobs[shaped]]
+
+
+def middle(frames):
+    """The median of five pictures, which is the background wherever something only passes by."""
+    a, b, c, d, e = frames
+    low, high = cv2.min, cv2.max
+    a, b, d, e = low(a, b), high(a, b), low(d, e), high(d, e)
+    x, y = high(a, d), low(b, e)  # without the lowest and the highest of the four
+    return high(low(x, y), low(high(x, y), c))
+
+
+MOST_BLOBS = 40  # in one frame
+
+
+class _Finder:
+    """Finds blobs in the frames of one video, given in order.
+
+    Every frame is compared on a half-size copy with the last picture of each TILE, which finds everything that moves,
+    wherever it is. The ball's color is looked for, at full size, only in tiles that changed, and only the blobs there are
+    measured again. So wood or a robot in a color like the ball's costs almost nothing.
+
+    In front of such a thing, the ball and the thing make one large blob. The background, which is learned from a few pictures
+    of the last seconds, then shows which part of it is the ball.
+    """
+    TILE = 64      # pixels
+    DIFFERS = 10   # change of a pixel (0 to 255) above the noise of a camera
+    LEAST = 2      # changed pixels of the half-size copy in a tile
+    LEARN = 15     # frames between two pictures for the background
+    MOVES = 0.06   # part of a blob's surroundings that has to change
+    PASSES = 20    # changed pixels in a blob that may be a ball in front of it
+
+    def __init__(self, lower, upper, kernel, roi=None, table=None, true=lambda part: part):
+        self.color, self.kernel, self.roi, self.true = (np.array(lower, np.uint8), np.array(upper, np.uint8)), kernel, roi, true
+        self.element = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernel, kernel)) if kernel > 1 else None
+        self.wanted = self.seen = self.back = None
+        self.count, self.past = 0, deque(maxlen=5)
+        self.groups = {}   # tiles that belong together (as bytes) -> [(x, y, width, height, area, center x, center y), ...], their blobs, blobs cut out of them
+        if table is not None:  # which of the video's own colors become the ball's color
+            self.wanted = np.stack([cv2.inRange(cv2.cvtColor(t, cv2.COLOR_BGR2HSV), *self.color) for t in table])
+            # Their range before the translation, which leaves only a few pixels to look up.
+            own = np.column_stack(np.nonzero(self.wanted)).astype(np.uint8)[None]
+            own = cv2.cvtColor(own, cv2.COLOR_BGR2HSV)[0] if own.size else np.zeros((1, 3), np.uint8)
+            self.color = own.min(0), own.max(0)
+
+    def _mask(self, piece):
+        raw = cv2.inRange(cv2.cvtColor(piece, cv2.COLOR_BGR2HSV), *self.color)
+        if self.wanted is not None and (at := cv2.findNonZero(raw)) is not None:
+            xs, ys = at.reshape(-1, 2).T
+            raw[ys, xs] = self.wanted[tuple(piece[ys, xs].T)]
+        return raw
+
+    def _changed(self, piece):
+        """Which tiles changed since they were last looked at."""
+        h, w = piece.shape[:2]
+        half = cv2.resize(piece, ((w + 1) // 2, (h + 1) // 2), interpolation=cv2.INTER_AREA)  # every pixel counts
+        if self.seen is None:
+            self.seen, self.raw = half, np.zeros((h, w), np.uint8)
+            self.has = np.zeros([-(-n // (self.TILE // 2)) for n in half.shape[:2]], bool)
+            return np.ones_like(self.has)
+        size = self.TILE // 2
+        at = cv2.findNonZero(cv2.bitwise_not(cv2.inRange(cv2.absdiff(half, self.seen), (0, 0, 0), (self.DIFFERS,) * 3)))
+        if at is None:
+            return np.zeros_like(self.has)
+        xs, ys = at.reshape(-1, 2).T // size
+        changed = np.bincount(ys * self.has.shape[1] + xs, minlength=self.has.size).reshape(self.has.shape) >= self.LEAST
+        for r, c in zip(*np.nonzero(changed)):
+            at = slice(r * size, (r + 1) * size), slice(c * size, (c + 1) * size)
+            self.seen[at] = half[at]
+        return changed
+
+    def find(self, frame, before=None):
+        """Blobs of the next frame. CHANGE is 0 for those that do not move, and NaN for the others."""
+        x0, y0, x1, y1 = self.roi or (0, 0, frame.shape[1], frame.shape[0])
+        piece = frame[y0:y1, x0:x1]
+        changed, size = self._changed(piece), self.TILE
+        touched = np.zeros_like(changed)
+        for r in np.flatnonzero(changed.any(1)):
+            line = np.flatnonzero(np.diff(np.concatenate([[0], changed[r], [0]])))
+            for a, b in zip(line[::2], line[1::2]):  # neighbors in one go
+                at = slice(r * size, (r + 1) * size), slice(a * size, b * size)
+                self.raw[at] = self._mask(piece[at])
+            some = np.add.reduceat(self.raw[r * size:(r + 1) * size].any(0), np.arange(0, piece.shape[1], size)) > 0
+            touched[r] = changed[r] & (some | self.has[r])
+            self.has[r] = some
+        if self.count % self.LEARN == 0 or self.count in (3, 6, 9, 12):  # the first ones sooner, for a ball right at the start
+            self.past.append(piece)
+            if len(self.past) == 5:
+                self.back = middle(self.past)
+                self.back_raw = self._mask(self.back)
+        self.count += 1
+        # Tiles that touch belong together. A group without a change keeps its blobs.
+        near = cv2.dilate(touched.astype(np.uint8), _K3)
+        n, label = cv2.connectedComponents(self.has.astype(np.uint8), connectivity=8)
+        groups = {}
+        for g in range(1, n):
+            tiles = label == g
+            key = tiles.tobytes()
+            if key in self.groups and not near[tiles].any():
+                places, rows, _ = self.groups[key]
+                groups[key] = places, [[*row[:CHANGE], 0.0] for row in rows], []
+            else:
+                groups[key] = self._group(piece, None if before is None else before[y0:y1, x0:x1], tiles)
+        self.groups = groups
+        rows = [row for _, some, cut in groups.values() for row in some + cut]
+        if len(rows) > MOST_BLOBS:  # the color picks up too much. A ball is among the things that move
+            rows = sorted(rows, key=lambda row: (row[CHANGE] == 0, -row[AREA]))[:MOST_BLOBS]
+        rows.sort(key=lambda row: -row[AREA])
+        out = np.array(rows, float).reshape(-1, COLUMNS)
+        out[:, :2] += x0, y0
+        return out
+
+    def _group(self, piece, before, tiles):
+        """Measures the blobs in some tiles."""
+        size, (height, width) = self.TILE, piece.shape[:2]
+        rs, cs = np.nonzero(tiles)
+        m = self.kernel + 1  # closing must not see the border of the smaller picture
+        top, left = max(0, rs.min() * size - m), max(0, cs.min() * size - m)
+        bottom, right = min(height, (rs.max() + 1) * size + m), min(width, (cs.max() + 1) * size + m)
+        raw = self.raw[top:bottom, left:right]
+        if (self.has & ~tiles)[max(0, rs.min() - 1):rs.max() + 2, max(0, cs.min() - 1):cs.max() + 2].any():  # another group is in between
+            ours = tiles.astype(np.uint8).repeat(size, 0).repeat(size, 1)[top:bottom, left:right]
+            raw = raw * ours
+        closed = raw if self.element is None else cv2.morphologyEx(raw, cv2.MORPH_CLOSE, self.element)
+        contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        solid = np.zeros_like(raw)
+        cv2.drawContours(solid, contours, -1, 255, cv2.FILLED)
+        labels, found = _components(solid)
+        here, rows, cut = found[:, 1:] + [left, top, 0, 0, 0, left, top], [], []
+        old = [(p, row) for places, some, _ in self.groups.values() for p, row in zip(places, some)]
+        part = lambda a, b, c, d: self.true(piece[top + a:top + b, left + c:left + d])
+        for c, place in zip(found, here):
+            x, y, w, h = (int(v) for v in place[:4])
+            at = slice(y, y + h), slice(x, x + w)
+            differs = None if before is None else cv2.absdiff(piece[at], before[at]).max(2) > self.DIFFERS
+            moves = before is None or differs.mean() > self.MOVES
+            # Counted in pixels, because a ball changes only a tiny part of a large board.
+            if before is not None and self.back is not None and differs.sum() >= self.PASSES and cv2.countNonZero(self.back_raw[at]) > 0.1 * w * h:
+                cut += self._in_front(piece, place)
+            if not moves and old:  # the same thing as before, which flickers a little
+                p, row = min(old, key=lambda o: abs(o[0][5] - place[5]) + abs(o[0][6] - place[6]))
+                if np.abs(p[:4] - place[:4]).max() <= 3 and abs(p[4] - place[4]) <= 3 + 0.15 * place[4]:
+                    rows.append([place[5], place[6], place[4], *row[MINOR:CHANGE], 0.0])
+                    continue
+            row = list(_blob(part, raw, labels, c, raw.shape))
+            row[X], row[Y] = row[X] + left, row[Y] + top
+            row[EDGE] = x <= 1 or y <= 1 or x + w >= width - 1 or y + h >= height - 1
+            row[CHANGE] = np.nan if moves else 0.0
+            rows.append(row)
+        return here, rows, cut
+
+    def _in_front(self, piece, place):
+        """The moving parts of a blob that is partly background."""
+        height, width = piece.shape[:2]
+        x, y, w, h = (int(v) for v in place[:4])
+        m = self.kernel + 7
+        top, left, bottom, right = max(0, y - m), max(0, x - m), min(height, y + h + m), min(width, x + w + m)
+        at = slice(top, bottom), slice(left, right)
+        differs = cv2.absdiff(piece[at], self.back[at]).max(2) > self.DIFFERS
+        raw = self.raw[at] * differs
+        solid = raw if self.element is None else cv2.morphologyEx(raw, cv2.MORPH_CLOSE, self.element)
+        labels, found = _components(cv2.morphologyEx(solid, cv2.MORPH_OPEN, _K3))
+        part = lambda a, b, c, d: self.true(piece[top + a:top + b, left + c:left + d])
+        rows = []
+        for c in found[:3]:
+            row = list(_blob(part, raw, labels, c, raw.shape))
+            row[X], row[Y], row[EDGE], row[DIAM] = row[X] + left, row[Y] + top, IN_FRONT, np.nan
+            if row[SOLIDITY] > 0.8 and row[FILL] > 0.8 and row[AREA] < 0.8 * place[4] and 0 < left and right < width and 0 < top and bottom < height:
+                rows.append(row)
+        return rows
 
 
 def detect_video(path, lower, upper, kernel, roi=None, progress=None, stills=None) -> list[np.ndarray]:
-    """Blobs of every frame. `stills` is a vid.Stills that samples the background."""
-    out, before = [], None
-    for frame in vid.iter_frames(path):
-        if stills is not None:
-            stills.offer(len(out), frame)
-        blobs = detect(frame, lower, upper, kernel, roi)[2]
-        if before is not None and len(blobs):
-            _add_changes(blobs, out[-1], frame, before)
-        out.append(blobs)
-        before = frame.copy()
-        if progress and len(out) % 20 == 0:
-            progress(len(out))
+    """Blobs of every frame. `path` can also be a vid.Video, which is read much faster. `stills` is a vid.Stills that samples the background.
+
+    `progress(frames done)` is called a few times a second. If it raises an error, such as when the user cancels, everything stops.
+    """
+    frames = vid.Frames(path) if isinstance(path, vid.Video) else None
+    source = iter(frames) if frames else vid.iter_frames(path)
+    true = frames.true if frames else lambda part: part
+    finder = _Finder(lower, upper, kernel, roi, frames.table if frames else None, true)
+    out, before, last = [], None, time.monotonic()
+    known = deque(maxlen=2)  # brightness of the last frames: (frame, brightness)
+
+    def light_of(frame):
+        for f, value in known:
+            if f is frame:
+                return value
+        known.append((frame, _brightness(frame, true)))
+        return known[-1][1]
+
+    threads = cv2.getNumThreads()
+    cv2.setNumThreads(2)  # the pictures are small, and FFmpeg needs the other cores
+    try:
+        for frame in source:
+            if stills is not None and len(out) % stills.every == 0:
+                stills.offer(len(out), true(frame))
+            blobs = finder.find(frame, before)
+            if before is not None and len(blobs):
+                _add_changes(blobs, out[-1], frame, before, true, light_of)
+            out.append(blobs)
+            before = frame
+            if progress and time.monotonic() - last > 0.3:
+                last = time.monotonic()
+                progress(len(out))
+    finally:
+        cv2.setNumThreads(threads)
+        source.close()
+    if frames and frames.fast and len(out) != path.frames:  # not the frames that the rest of the app counts
+        vid.read_slowly(path)
+        return detect_video(path, lower, upper, kernel, roi, progress, stills.again() if stills else None)
     return out
+
+
+def too_much(detections) -> bool:
+    """Whether the color setting picks up so much that a ball could be missed."""
+    return bool(detections) and float(np.median([len(b) for b in detections])) >= 0.9 * MOST_BLOBS
 
 
 def ball_like(blobs, ball_px, size_range=(0.6, 1.6)) -> np.ndarray:
@@ -275,7 +497,7 @@ def ball_like(blobs, ball_px, size_range=(0.6, 1.6)) -> np.ndarray:
         return blobs
     minor, major, edge = blobs[:, MINOR], blobs[:, MAJOR], blobs[:, EDGE] > 0
     small = (minor >= size_range[0] * ball_px) & (blobs[:, SOLIDITY] > 0.8) & (blobs[:, FILL] > 0.8)
-    return blobs[(minor <= size_range[1] * ball_px) & (major <= 8 * ball_px) & (small | edge)]
+    return blobs[(minor <= size_range[1] * ball_px) & (major <= 8 * ball_px) & (small | edge) & (blobs[:, EDGE] != IN_FRONT)]
 
 
 def without_flashes(detections, t, geom) -> list[np.ndarray]:
@@ -291,11 +513,12 @@ def without_flashes(detections, t, geom) -> list[np.ndarray]:
     for f, blobs in enumerate(detections):
         now, sizes = [], BALL_IN * geom.ppi_at(blobs[:, :2])
         for j, b in enumerate(blobs):
-            same = min(last, key=lambda s: np.hypot(s[0] - b[X], s[1] - b[Y]), default=None)
-            if same is None or not np.hypot(same[0] - b[X], same[1] - b[Y]) <= 0.3 * sizes[j]:
-                same = [b[X], b[Y], f, b[CHANGE], sizes[j], []]
+            x, y = float(b[X]), float(b[Y])
+            same = min(last, key=lambda s: hypot(s[0] - x, s[1] - y), default=None)
+            if same is None or not hypot(same[0] - x, same[1] - y) <= 0.3 * sizes[j]:
+                same = [x, y, f, b[CHANGE], sizes[j], []]
                 stays.append(same)
-            same[:2] = b[X], b[Y]
+            same[:2] = x, y
             same[5].append((f, j))
             now.append(same)
         last = now
@@ -332,17 +555,18 @@ def _blinking(short, t) -> list:
 
 
 def too_wide(blobs, ball_px, size_range=(0.6, 1.6)) -> np.ndarray:
-    """Blobs a bit larger than a ball may be, marked with EDGE = 2.
+    """Blobs a bit larger than a ball may be, marked with EDGE = 2, and those IN_FRONT of something in the same color.
 
     A blurred ball looks much wider in front of something dark, such as a TV, than in front of a white wall.
     """
     if len(blobs) == 0:
         return blobs
     wide = blobs[:, MINOR] / ball_px
-    ok = ((wide > size_range[1]) & (wide <= WIDE) & (blobs[:, MAJOR] <= 8 * ball_px) & (blobs[:, SOLIDITY] > 0.8)
+    front = blobs[:, EDGE] == IN_FRONT
+    ok = (((wide > size_range[1]) | front & (wide >= size_range[0])) & (wide <= WIDE) & (blobs[:, MAJOR] <= 8 * ball_px) & (blobs[:, SOLIDITY] > 0.8)
           & (blobs[:, FILL] > 0.8) & ~(blobs[:, CHANGE] < MIN_CHANGE))
     out = blobs[ok].copy()
-    out[:, EDGE] = 2
+    out[out[:, EDGE] != IN_FRONT, EDGE] = 2
     return out
 
 
@@ -453,13 +677,13 @@ def link_tracks(detections, t, geom, size_range=(0.6, 1.6), bounds=None, apart=f
                 loose.append((f, blobs[j]))
     whole = done + active
     for k in whole:
-        while k.blobs[-1][EDGE] == 2:  # nothing after them confirms that they were the ball
+        while k.blobs[-1][EDGE] >= 2:  # nothing after them confirms that they were the ball
             k.frames.pop(), k.blobs.pop()
         # The ball looks different after such a stretch, so the points before it decide whether it is a ball.
-        seen = [f for f, b in zip(k.frames, k.blobs) if b[EDGE] != 2]
+        seen = [f for f, b in zip(k.frames, k.blobs) if b[EDGE] < 2]
         k.until = next((a for a, b in zip(seen, seen[1:]) if t[b] - t[a] > max_gap), None)
         if k.until is not None and k.key in apart:  # split there by the user
-            n = next(i for i, (f, b) in enumerate(zip(k.frames, k.blobs)) if f > k.until and b[EDGE] != 2)
+            n = next(i for i, (f, b) in enumerate(zip(k.frames, k.blobs)) if f > k.until and b[EDGE] < 2)
             whole.append(replace(k, frames=k.frames[n:], blobs=k.blobs[n:], joins=[], until=None, left=None))
             n = k.frames.index(k.until) + 1
             k.frames, k.blobs, k.until = k.frames[:n], k.blobs[:n], None
@@ -535,6 +759,7 @@ def _join(tracks, t, apart=frozenset()) -> list[Track]:
 
 MAX_AWAY_S = 1.6      # longest time out of the picture that can be bridged
 MAX_HIDDEN_S = 0.35   # longest time unseen inside the picture
+SURE_IN = 1.0         # inches: if every point near a gap is this close to one curve, it is surely the same ball
 
 
 def _rejoin(tracks, t, geom, bounds, apart) -> list[Track]:
@@ -552,7 +777,7 @@ def _rejoin(tracks, t, geom, bounds, apart) -> list[Track]:
 
     def last_motion(p):
         """Drag fit of the final free-flight stretch of p, as (start time, params)."""
-        i = [i for i, b in enumerate(p.blobs) if b[EDGE] != 1]
+        i = [i for i, b in enumerate(p.blobs) if b[EDGE] not in (1, IN_FRONT)]
         while len(i) >= 6:
             tt, xy = t[[p.frames[j] for j in i]], geom.to_ft(np.array([p.blobs[j][:2] for j in i]))
             start, end, _ = _flight(tt, xy)
@@ -560,7 +785,7 @@ def _rejoin(tracks, t, geom, bounds, apart) -> list[Track]:
                 i = i[end:]
                 continue
             i, tt, xy = i[start:], tt[start:], xy[start:]
-            if len(i) < 6 or np.ptp(xy, axis=0).max() < 0.5:
+            if len(i) < 6 or np.ptp(xy, axis=0).max() < 0.5 or tt[-1] - tt[0] > MAX_FLIGHT:
                 return None
             quad = fit_quadratic(tt - tt[0], xy, 0.03)
             fit = fit_drag(tt - tt[0], xy, quad, 0.03)
@@ -622,7 +847,7 @@ def _over_the_top(p, k, t, bounds) -> float | None:
     checks the edge, the direction and roughly the time and speed.
     """
     gap = t[k.frames[0]] - t[p.frames[-1]]
-    if bounds is None or bounds[1] > 0 or not 0 < gap <= MAX_AWAY_S or len(p.frames) < MIN_POINTS or k.blobs[0][EDGE] == 2:
+    if bounds is None or bounds[1] > 0 or not 0 < gap <= MAX_AWAY_S or len(p.frames) < MIN_POINTS or k.blobs[0][EDGE] >= 2:
         return None
     whole = [i for i, b in enumerate(p.blobs) if b[EDGE] != 1][-6:]  # a ball cut off by the edge seems to slow down
     ends = [i for i, b in enumerate(k.blobs) if b[EDGE] != 1][:6]
@@ -708,26 +933,44 @@ def fit_gravity(t, xy) -> Fit:
                float(np.sqrt(np.mean(err ** 2)) * 12), np.ones(len(t), bool), gravity=True)
 
 
+STEP_S = 0.02  # seconds between the computed points of a flight
+
+
 def drag_path(params, t):
-    """Positions for one or many (x0, y0, vx, vy, k) rows, by RK4. t starts >= 0."""
-    P = np.atleast_2d(np.asarray(params, float))
-    s, k = P[:, :4].copy(), P[:, 4]
+    """Positions for one or many (x0, y0, vx, vy, k) rows, by RK4. t starts >= 0.
 
-    def f(s):
-        v = np.hypot(s[:, 2], s[:, 3])
-        return np.column_stack([s[:, 2], s[:, 3], -k * v * s[:, 2], -G - k * v * s[:, 3]])
-
-    out, now = np.empty((len(P), len(t), 2)), 0.0
-    for i, ti in enumerate(t):
-        n = int(np.ceil((ti - now) * 100 - 1e-9))
-        for _ in range(n):
-            h = (ti - now) / n
-            a = f(s)
-            b = f(s + h / 2 * a)
-            c = f(s + h / 2 * b)
-            s = s + h / 6 * (a + 2 * b + 2 * c + f(s + h * c))
-        now = ti
-        out[:, i] = s[:, :2]
+    The path is computed every STEP_S and is smooth in between, so the times in `t` cost almost nothing. Both together are
+    exact to about a hundred-thousandth of a foot.
+    """
+    rows = np.atleast_2d(np.asarray(params, float)).tolist()
+    t = np.asarray(t, float)
+    n = max(1, int(np.ceil(t.max() / STEP_S - 1e-9))) if len(t) else 1
+    h, half, sixth, track = STEP_S, STEP_S / 2, STEP_S / 6, []  # x, y, their speeds and their accelerations
+    for x, y, u, v, k in rows:  # plain numbers are faster here than short arrays
+        for i in range(n + 1):
+            d = -k * sqrt(u * u + v * v)
+            a1, b1 = d * u, d * v - G
+            track.append((x, y, u, v, a1, b1))
+            u2, v2 = u + half * a1, v + half * b1
+            d = -k * sqrt(u2 * u2 + v2 * v2)
+            a2, b2 = d * u2, d * v2 - G
+            u3, v3 = u + half * a2, v + half * b2
+            d = -k * sqrt(u3 * u3 + v3 * v3)
+            a3, b3 = d * u3, d * v3 - G
+            u4, v4 = u + h * a3, v + h * b3
+            d = -k * sqrt(u4 * u4 + v4 * v4)
+            x += sixth * (u + 2 * (u2 + u3) + u4)
+            y += sixth * (v + 2 * (v2 + v3) + v4)
+            u, v = u + sixth * (a1 + 2 * (a2 + a3) + d * u4), v + sixth * (b1 + 2 * (b2 + b3) + d * v4 - G)
+    track = np.array(track).reshape(len(rows), n + 1, 6).transpose(1, 2, 0)
+    at = np.minimum((t / h).astype(int), n - 1)
+    s = (t / h - at)[:, None, None]
+    a, b = track[at], track[at + 1]
+    # Quintic Hermite: the curve with the right places, speeds and accelerations at both ends.
+    s3, s4, s5 = s ** 3, s ** 4, s ** 5
+    out = ((1 - 10 * s3 + 15 * s4 - 6 * s5) * a[:, :2] + (10 * s3 - 15 * s4 + 6 * s5) * b[:, :2]
+           + h * ((s - 6 * s3 + 8 * s4 - 3 * s5) * a[:, 2:4] + (-4 * s3 + 7 * s4 - 3 * s5) * b[:, 2:4])
+           + h * h / 2 * ((s ** 2 - 3 * s3 + 3 * s4 - s5) * a[:, 4:] + (s3 - 2 * s4 + s5) * b[:, 4:])).transpose(2, 0, 1)
     return out if np.ndim(params) == 2 else out[0]
 
 
@@ -744,12 +987,20 @@ def fit_drag(t, xy, start: Fit, floor_ft) -> Fit | None:
     # A short flight barely constrains drag, so it leans gently on a typical value.
     prior = DRAG_PRIOR
 
+    last = [None, None]  # the parameters tried last, and their paths
+
+    def paths(q):
+        """The path for q, and for a small change of each parameter. Together they take no longer than one."""
+        if last[0] is None or not np.array_equal(last[0], q):
+            last[:] = q.copy(), drag_path(np.vstack([q, q + np.diag(eps)]), t[used])
+        return last[1]
+
     def residuals(q):
-        return np.append((drag_path(q, t[used]) - xy[used]).ravel(), prior * (q[4] - NOMINAL_K))
+        return np.append((paths(q)[0] - xy[used]).ravel(), prior * (q[4] - NOMINAL_K))
 
     def jacobian(q):
-        paths = drag_path(np.vstack([q, q + np.diag(eps)]), t[used])
-        J = ((paths[1:] - paths[0]).reshape(5, -1) / eps[:, None]).T
+        some = paths(q)
+        J = ((some[1:] - some[0]).reshape(5, -1) / eps[:, None]).T
         return np.vstack([J, [0, 0, 0, 0, prior]])
 
     p[4] = NOMINAL_K
@@ -760,7 +1011,7 @@ def fit_drag(t, xy, start: Fit, floor_ft) -> Fit | None:
         new = _inliers(err, used, floor_ft)
         if (new == used).all() or new.sum() < MIN_POINTS + 1:
             break
-        used = new
+        used, last[0] = new, None
     return Fit(p, float(p[2]), float(p[3]), float(np.sqrt(np.mean(err[used] ** 2)) * 12), used)
 
 
@@ -885,6 +1136,23 @@ class Shot:
         """Gaps bridged inside the measured flight."""
         return [j for j in self.track.joins if self.frames[0] <= j[0] and j[1] <= self.frames[-1]]
 
+    @property
+    def unsure_joins(self):
+        """The joins that a person should check. The others are clear: The ball was unseen for a moment, and the points right before and
+        after that lie on one smooth curve. The fit of the whole flight would not do, because it can drift away near the end of a long one.
+        """
+        out = []
+        for a, b in self.joins:
+            i, j = np.searchsorted(self.frames, [a + 1, b])  # the first point after the gap is j, the last before it is i - 1
+            near = np.r_[max(0, i - 6):i, j:min(len(self.t), j + 6)]
+            if i >= 3 and len(self.t) - j >= 3 and len(near) >= 8 and self.t[j] - self.t[i - 1] <= MAX_HIDDEN_S:
+                when = self.t[near] - self.t[j]
+                miss = [np.polyval(np.polyfit(when, v, 2), when) - v for v in self.xy[near].T]
+                if np.hypot(*miss).max() * 12 <= SURE_IN:
+                    continue
+            out.append((a, b))
+        return out
+
     def curve_px(self, geom, model) -> np.ndarray:
         return geom.to_px(geom.to_ft(self.origin) + self.curve(model))
 
@@ -973,6 +1241,7 @@ AFTER = "It comes after the ball landed, bounced or hit something"
 LEFT = "The ball had left the picture before this, so the flight was already over"
 SHIFTED = ("The ball looks the wrong size here and its center is off the flight path, so it is probably partly hidden or touching "
            "something of the same color")
+SAME_COLOR = "The ball is in front of something in almost the same color, so its center is less exact"
 CUT_OFF = "The ball is cut off by the edge of the picture, so its center cannot be measured"
 BY_HAND = {"release": "It comes before the first flight point that you set", "last": "It comes after the last flight point that you set"}
 
@@ -1168,7 +1437,8 @@ def fit_track(track, t_all, geom: Geometry, window=0.15, release_frame=None, del
     frames, blobs = np.array(track.frames), np.array(track.blobs)
     why = {int(f): LEFT for f in frames[frames > last_measured(track)]}
     why |= {int(f): CUT_OFF for f in frames[blobs[:, EDGE] == 1]}
-    ok = (blobs[:, EDGE] != 1) & ~np.isin(frames, list(deleted)) & (frames <= last_measured(track))
+    why |= {int(f): SAME_COLOR for f in frames[blobs[:, EDGE] == IN_FRONT]}
+    ok = ~np.isin(blobs[:, EDGE], (1, IN_FRONT)) & ~np.isin(frames, list(deleted)) & (frames <= last_measured(track))
     if release_frame is not None:
         why |= {int(f): BY_HAND["release"] for f in frames[ok & (frames < release_frame)]}
     if last_frame is not None:

@@ -102,7 +102,7 @@ def write_project(path, scene, film):
     color = {"h": (16, 36), "s": (90, 255), "v": (90, 255), "kernel": 9, "size": (0.6, 1.6)}
     lower, upper = zip(color["h"], color["s"], color["v"])
     key, stills = (mark, lower, upper, color["kernel"], None), vid.Stills(video.frames)
-    found = tr.detect_video(video.path, *key[1:], None, stills)
+    found = tr.detect_video(video, *key[1:], None, stills)
     search = suggest.plan(video, FPS)
     for _ in suggest.run(video, search, FPS):
         pass

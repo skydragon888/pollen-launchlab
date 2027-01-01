@@ -1,6 +1,6 @@
 // Draws on top of a video frame. Everything appears at once in the browser, and Python
 // hears about it only when the mouse is released. Coordinates are frame pixels, not screen pixels.
-const POLLEN = "#F2B400", INK = "#2A251D", GRAB = 14, HANDLE = 9;
+const INK = "#2A251D", GRAB = 14, HANDLE = 9;
 
 export default function ({ data, parentElement, setStateValue }) {
   let view = parentElement.launchlabView;
@@ -25,6 +25,7 @@ class View {
     this.drag = null;
     this.flash = null;
     this.img.onload = () => { this.box.classList.add("ready"); this.draw(); };
+    this.canvas.addEventListener("transitionend", () => this.draw());  // its color changes with the theme
     this.watch = new ResizeObserver(() => this.draw());
     this.watch.observe(this.box);
     const on = (name, f) => this.canvas.addEventListener(name, f);
@@ -201,6 +202,7 @@ class View {
     const W = Math.round(r.width * ratio), H = Math.round(r.height * ratio);
     if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; }
     const g = (this.g = this.canvas.getContext("2d"));
+    this.yellow = getComputedStyle(this.canvas).color;  // from colors.py
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, r.width, r.height);
     this.size = [r.width, r.height];
@@ -217,7 +219,7 @@ class View {
       if (d.tool === "box" && !d.disabled) {
         const mx = (a + c) / 2, my = (b + e) / 2;
         for (const [x, y] of [[a, b], [c, b], [c, e], [a, e], [mx, b], [mx, e], [a, my], [c, my]]) {
-          g.fillStyle = POLLEN; g.strokeStyle = INK; g.lineWidth = 1.5;
+          g.fillStyle = this.yellow; g.strokeStyle = INK; g.lineWidth = 1.5;
           g.fillRect(x - HANDLE / 2, y - HANDLE / 2, HANDLE, HANDLE);
           g.strokeRect(x - HANDLE / 2, y - HANDLE / 2, HANDLE, HANDLE);
         }
@@ -227,7 +229,7 @@ class View {
     if (d.hint) this.hint(s(d.hint), d.hint[2] * f + 8);
     for (const line of d.fixed || []) this.points(line.points.map(s), false, [line.label]);
     if (d.tool === "points") this.points((this.marks || []).map(s), d.closed, d.labels);
-    if (this.flash) this.ring(s(this.flash), 9, POLLEN);
+    if (this.flash) this.ring(s(this.flash), 9, this.yellow);
   }
 
   points(list, closed, labels) {
@@ -244,7 +246,7 @@ class View {
 
   stroke(list, close) {
     const g = this.g;
-    for (const [color, width] of [[INK, 5], [POLLEN, 2]]) {
+    for (const [color, width] of [[INK, 5], [this.yellow, 2]]) {
       g.strokeStyle = color; g.lineWidth = width; g.lineCap = g.lineJoin = "round";
       g.beginPath();
       list.forEach((p, i) => (i ? g.lineTo(...p) : g.moveTo(...p)));
@@ -277,7 +279,7 @@ class View {
     const w = g.measureText(text).width + 12, [W, H] = this.size;
     x = Math.min(Math.max(side === "right" ? x - w : side === "middle" ? x - w / 2 : x, 2), W - w - 2);
     y = Math.min(Math.max(y, 13), H - 13);
-    g.fillStyle = POLLEN;
+    g.fillStyle = this.yellow;
     g.beginPath(); g.roundRect(x, y - 11, w, 22, 4); g.fill();
     g.fillStyle = INK; g.textBaseline = "middle";
     g.fillText(text, x + 6, y + 1);

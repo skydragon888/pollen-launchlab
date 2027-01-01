@@ -11,32 +11,32 @@ toolbarMode = "viewer"
 
 # Both themes appear in the three-dot menu. The app follows the computer's setting until one is chosen.
 [theme]
-primaryColor = "#F2B400"
 showWidgetBorder = true
 baseRadius = "0.6rem"
 metricValueFontSize = "2.2rem"
 metricValueFontWeight = 650
 
 [theme.light]
+primaryColor = "#E9B63D"
 backgroundColor = "#FAF8F4"
 secondaryBackgroundColor = "#F3EFE6"
 textColor = "#2A251D"
 linkColor = "#7A5200"
 borderColor = "#D8D0BF"
-yellowBackgroundColor = "#FFF3CC"
+# Green, yellow and red come from colors.py. Change them there first.
+yellowBackgroundColor = "#FDF1CF"
 yellowTextColor = "#4A3700"
-# The one place for the green of success messages and "Done" badges.
-greenBackgroundColor = "#F1FBF6"
-greenTextColor = "#0C5A44"
-# The one place for the red of error messages and "Excluded" tags.
-redBackgroundColor = "#FFF1F2"
-redTextColor = "#9E303B"
+greenBackgroundColor = "#E6F6E9"
+greenTextColor = "#1E7A3C"
+redBackgroundColor = "#FDE8E6"
+redTextColor = "#B3261E"
 blueBackgroundColor = "#F3EFE6"
 blueTextColor = "#2A251D"
-chartCategoricalColors = ["#A86F00", "#8C857A"]
+chartCategoricalColors = ["#E9B63D", "#8C857A"]
 dataframeHeaderBackgroundColor = "#F3EFE6"
 
 [theme.dark]
+primaryColor = "#F2B400"
 backgroundColor = "#1A1712"
 secondaryBackgroundColor = "#2B261D"
 textColor = "#F1EBDD"
@@ -50,5 +50,5 @@ redBackgroundColor = "#412023"
 redTextColor = "#F2919A"
 blueBackgroundColor = "#332D23"
 blueTextColor = "#F1EBDD"
-chartCategoricalColors = ["#D99A1C", "#9B9384"]
+chartCategoricalColors = ["#F2B400", "#9B9384"]
 dataframeHeaderBackgroundColor = "#332D23"

@@ -16,7 +16,7 @@ CSS = """
 .frame {position: relative; width: 100%; background: #8886; border-radius: .4rem; overflow: hidden}
 .frame img {display: block; width: 100%; height: 100%; opacity: 0}
 .frame.ready img {opacity: 1}
-.frame canvas {position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none}
+.frame canvas {color: var(--yellow-solid); transition: color 1ms; position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none}
 """
 _component = st.components.v2.component("launchlab_canvas", html=HTML, css=CSS,
                                         js=(Path(__file__).parent / "canvas.js").read_text(encoding="utf-8"))

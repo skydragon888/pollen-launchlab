@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import hashlib
 import os
+import queue
 import re
 import subprocess
 import tempfile
+import threading
+import time
 from dataclasses import dataclass, field
 
 import cv2
@@ -161,6 +164,231 @@ def iter_frames(path: str):
         cap.release()
 
 
+# ------------------------------------------------------------- fast reading
+# OpenCV turns phone colors into normal ones on one core, which takes most of the time of reading a video. FFmpeg does it
+# many times faster and can use the computer's built-in decoder, but its colors differ. So OpenCV translates a small chart
+# of colors once, and that table gives FFmpeg's frames the same colors that the rest of the app sees.
+STEP = 5             # the chart has every 5th level of each color
+CELLS = 255 // STEP + 1
+PATCH = 12           # pixels of the chart for each color
+CLOSE = 3.0          # the most that a fast frame may differ from OpenCV's (average, 0 to 255)
+_plans, _tables, _decoders, _planning = {}, {}, {}, threading.Lock()
+
+
+def read_slowly(video) -> None:
+    """Leave this video to OpenCV from now on, because FFmpeg does not give the same frames."""
+    _plans[video.path] = None
+
+
+def get_ready(video) -> None:
+    """Work out how to read a video fast, while the user does something else."""
+    if video.path not in _plans:
+        threading.Thread(target=Frames, args=(video,), daemon=True).start()
+
+
+class Frames:
+    """All working frames of a video, in order, read as fast as this computer can.
+
+    `table` turns a frame's colors into the ones to use, as table[b, g, r], or is None if they are right already.
+    """
+
+    def __init__(self, video: Video):
+        self.video, self.table, self._how = video, None, None
+        with _planning:  # get_ready may be working on it
+            if video.path not in _plans:
+                try:
+                    _plans[video.path] = _fast_plan(video)
+                except (OSError, ValueError, cv2.error, subprocess.SubprocessError):
+                    _plans[video.path] = None  # OpenCV reads everything, only more slowly
+            self._how = _plans[video.path]
+        if self._how:
+            self.table = self._how["table"]
+
+    @property
+    def fast(self) -> bool:
+        return self._how is not None
+
+    def true(self, part: np.ndarray) -> np.ndarray:
+        """The right colors for a frame or a part of one."""
+        return part if self.table is None else self.table[part[..., 0], part[..., 1], part[..., 2]]
+
+    def __iter__(self):
+        if self._how:  # FFmpeg reads ahead by itself
+            return _pipe(self.video.path, **{k: v for k, v in self._how.items() if k != "table"})
+        return _ahead(iter_frames(self.video.path))
+
+
+def _ahead(frames, most=12):
+    """The same frames, read by a second thread, so that reading goes on while a frame is being worked on."""
+    ready, stop = queue.Queue(most), threading.Event()
+
+    def put(item):
+        while not stop.is_set():
+            try:
+                return ready.put(item, timeout=0.1)
+            except queue.Full:
+                pass
+
+    def read():
+        try:
+            for frame in frames:
+                put(frame)
+                if stop.is_set():
+                    break
+            put(None)
+        except Exception as e:  # shown where the frames are used
+            put(e)
+        finally:
+            frames.close()
+
+    thread = threading.Thread(target=read, daemon=True)
+    thread.start()
+    try:
+        while (frame := ready.get()) is not None:
+            if isinstance(frame, Exception):
+                raise frame
+            yield frame
+    finally:
+        stop.set()
+        thread.join()
+
+
+def _pipe(path, size, options, scale, most=None):
+    """Frames from FFmpeg."""
+    w, h = size
+    proc = subprocess.Popen(
+        [FFMPEG, "-v", "error", *options, "-noautorotate", "-i", path, "-map", "0:v:0", "-an", "-fps_mode", "passthrough", "-vf", scale,
+         *(["-frames:v", str(most)] if most else []), "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+    try:
+        while True:
+            frame = np.empty((h, w, 3), np.uint8)
+            left = memoryview(frame).cast("B")
+            while len(left):
+                n = proc.stdout.readinto(left)
+                if not n:
+                    return
+                left = left[n:]
+            yield frame
+    finally:
+        proc.kill()
+        proc.stdout.close()
+        proc.wait()
+
+
+def _fast_plan(video: Video) -> dict | None:
+    """How to read a video with FFmpeg, or None if that does not give the same pictures as OpenCV."""
+    about = subprocess.run([FFMPEG, "-hide_banner", "-i", video.path], capture_output=True, encoding="utf-8", errors="replace").stderr
+    found = re.search(r"Stream #0.*?Video: (\w+).*?, (yuvj?42[02]p(?:10le)?)(?:\(([^)]*)\))?", about)
+    if not found:
+        return None
+    codec, pixels, tags = found[1], found[2], [x.strip() for x in (found[3] or "").split(",")]
+    full = "pc" in tags or pixels.startswith("yuvj")
+    kinds = next((x.split("/") for x in tags if x not in ("tv", "pc", "progressive", "") and "first" not in x), ["unknown"])
+    matrix, primaries, curve = kinds if len(kinds) == 3 else kinds[:1] * 3
+    cap = _capture(video.path)
+    try:
+        turn = int(cap.get(cv2.CAP_PROP_ORIENTATION_META)) % 360
+        ok, first = cap.read()
+        if not ok:
+            return None
+        first = to_working(first)
+        h, w = first.shape[:2]
+        lying = (w, h) if turn in (0, 180) else (h, w)
+        used = "bt2020" if "2020" in matrix else "bt709"
+        plan = {"size": (w, h), "options": [],
+                "scale": f"scale={lying[0]}:{lying[1]}:flags=area+accurate_rnd+full_chroma_int+full_chroma_inp:in_color_matrix={used}:in_range={'pc' if full else 'tv'},format=bgr24"
+                         + {0: "", 90: ",transpose=clock", 180: ",hflip,vflip", 270: ",transpose=cclock"}[turn],
+                "table": _color_table(pixels.replace("yuvj", "yuv"), full, matrix, primaries, curve, used)}
+        reader = Frames.__new__(Frames)
+        reader.table = plan["table"]
+        # The first frames must look the same, and be in the same order.
+        fast = list(_pipe(video.path, **{k: v for k, v in plan.items() if k != "table"}, most=8))
+        for i, frame in enumerate(fast):
+            if i:
+                ok, first = cap.read()
+                first = to_working(first) if ok else frame
+            if np.abs(reader.true(frame)[::4, ::4].astype(int) - first[::4, ::4]).mean() > CLOSE:
+                return None
+        if not fast:
+            return None
+    finally:
+        cap.release()
+    plan["options"] = _decoder(video, plan, (codec, pixels, lying))
+    return plan
+
+
+def _decoder(video, plan, kind) -> list:
+    """FFmpeg's options for the faster of the processor and the computer's built-in video decoder."""
+    if video.frames < 600:
+        return []  # too short to matter
+    if kind not in _decoders:
+        took = {}
+        for name in ("", "auto"):
+            options, began, n = ["-hwaccel", name] if name else [], 0, 0
+            for n, _ in enumerate(_pipe(video.path, **{k: v for k, v in plan.items() if k not in ("table", "options")}, options=options, most=90), 1):
+                began = began or time.monotonic()  # starting up does not count
+            took[name] = time.monotonic() - began if n == 90 else np.inf
+        # If they are about as fast, the built-in decoder leaves the processor free for finding balls.
+        _decoders[kind] = ["-hwaccel", "auto"] if took["auto"] < 1.2 * took[""] else []
+    return _decoders[kind]
+
+
+def _color_table(pixels, full, matrix, primaries, curve, used) -> np.ndarray | None:
+    """What OpenCV makes of every color, by [b, g, r], or None if it changes nothing. It is asked for a chart of CELLS^3 colors."""
+    key = (pixels, full, matrix, primaries, curve)
+    if key in _tables:
+        return _tables[key]
+    steps = np.linspace(0, 255, CELLS)
+    b, g, r = (a.ravel() for a in np.meshgrid(steps, steps, steps, indexing="ij"))
+    across, down = 1920 // PATCH, 1080 // PATCH
+    pages = -(-len(b) // (across * down))
+    chart = np.zeros((pages, 3, across * down))
+    for c, v in enumerate((g, b, r)):  # the order of FFmpeg's gbrp
+        for k in range(pages):
+            part = v[k * across * down:(k + 1) * across * down]
+            chart[k, c, :len(part)] = part
+    chart = (chart.reshape(pages, 3, down, across) * 257).round().astype(np.uint16).repeat(PATCH, 2).repeat(PATCH, 3)
+    known = "".join(f":{name}={value}" for name, value in (("color_primaries", primaries), ("color_trc", curve), ("colorspace", matrix))
+                    if value not in ("unknown", "reserved"))
+    fd, path = tempfile.mkstemp(prefix="wiffle_", suffix=".mkv")
+    os.close(fd)
+    try:
+        subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gbrp16le", "-s", f"{across * PATCH}x{down * PATCH}", "-r", "30", "-i", "-",
+                        "-vf", f"scale=out_color_matrix={used}:out_range={'pc' if full else 'tv'}:flags=accurate_rnd+full_chroma_int,format={pixels},"
+                               f"setparams=range={'pc' if full else 'tv'}{known}", "-c:v", "ffv1", path],
+                       input=chart.astype("<u2").tobytes(), check=True, capture_output=True)
+        cap, seen = _capture(path), []
+        try:
+            for _ in range(pages):
+                seen.append(cap.read()[1][PATCH // 2::PATCH, PATCH // 2::PATCH].reshape(-1, 3))
+        finally:
+            cap.release()
+    finally:
+        os.remove(path)
+    cells = np.concatenate(seen)[:len(b)].reshape(CELLS, CELLS, CELLS, 3).astype(np.float32)
+    # Colors in between: a mix of the 4 corners around them that keeps grays exact (tetrahedral interpolation).
+    table = np.empty((256, 256, 256, 3), np.uint8)
+    for at in np.ndindex(STEP, STEP, STEP):
+        corner, left, mix = [0, 0, 0], 1.0, 0
+        for axis in sorted(range(3), key=lambda a: -at[a]):
+            share = at[axis] / STEP
+            mix = mix + (left - share) * cells[tuple(slice(c, CELLS - 1 + c) for c in corner)]
+            corner[axis], left = 1, share
+        mix = mix + left * cells[1:, 1:, 1:]
+        table[tuple(slice(a, 255, STEP) for a in at)] = np.rint(mix)
+    for axis in range(3):  # the last color of each side
+        side = [slice(None)] * 3
+        side[axis] = 255
+        near = list(side)
+        near[axis] = 254
+        table[tuple(side)] = table[tuple(near)]
+    table[::STEP, ::STEP, ::STEP] = cells
+    same = np.stack(np.meshgrid(*[np.arange(0, 256, 15)] * 3, indexing="ij"), -1)
+    _tables[key] = None if np.abs(table[::15, ::15, ::15].astype(int) - same).max() <= 2 else table
+    return _tables[key]
+
+
 def read_frames(video: Video, first: int, count: int = 1) -> list[np.ndarray]:
     return list(stream_frames(video, first, count))
 
@@ -184,6 +412,39 @@ def frames_at(video: Video, wanted):
                     yield i, to_working(frame)
     finally:
         cap.release()
+
+
+class Pictures(threading.Thread):
+    """Cuts small pictures out of many frames, in the background. `wanted` is {frame: [(key, box), ...]} with boxes as (x0, y0, x1, y1).
+
+    Each picture is in `made` as soon as it is ready.
+    """
+
+    def __init__(self, video: Video, wanted: dict, size, made: dict):
+        super().__init__(daemon=True)
+        self.video, self.wanted, self.size, self.made, self._stop_now = video, wanted, size, made, False
+        self.keys = {key for items in wanted.values() for key, _ in items}
+
+    def stop(self) -> None:
+        self._stop_now = True
+        if self.is_alive():
+            self.join(5)
+
+    def run(self) -> None:
+        try:
+            if len(self.wanted) * 100 < self.video.frames:  # far apart: jump to each one
+                frames, true = frames_at(self.video, self.wanted), lambda part: part
+            else:
+                every = Frames(self.video)
+                frames, true = enumerate(every), every.true
+            last = max(self.wanted)
+            for index, frame in frames:
+                for key, (x0, y0, x1, y1) in self.wanted.get(index, ()):
+                    self.made[key] = cv2.resize(true(frame[y0:y1, x0:x1]), self.size, interpolation=cv2.INTER_AREA)
+                if self._stop_now or index >= last:
+                    return
+        except (VideoError, OSError, cv2.error):
+            return  # the table then has no picture there
 
 
 def stream_frames(video: Video, first: int, count: int = 1):
@@ -289,6 +550,12 @@ class Stills:
     def __init__(self, total: int, count: int = 40):
         self.every = max(1, total // count)
         self.frames, self.images = [], []
+
+    def again(self):
+        """Empty, to start over."""
+        self.frames.clear()
+        self.images.clear()
+        return self
 
     def offer(self, index: int, frame: np.ndarray) -> None:
         if index % self.every == 0:

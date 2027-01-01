@@ -15,7 +15,7 @@ import video as vid
 def sort(tmp_path, scene, **kw):
     v = vid.open_video(synth.write(tmp_path / "c.mov", scene))
     t, g = vid.frame_times(v, scene.capture_fps).t, tr.Geometry(scene.ppi)
-    tracks = tr.link_tracks(tr.detect_video(v.path, *verify.HSV, 5), t, g, bounds=(0, 0, *scene.size))
+    tracks = tr.link_tracks(tr.detect_video(v, *verify.HSV, 5), t, g, bounds=(0, 0, *scene.size))
     return tr.sort_tracks(tracks, t, g, **kw), (tracks, t, g)
 
 
@@ -77,7 +77,7 @@ def test_small_calibration_errors_and_drag_are_allowed(tmp_path, scale):
     scene = scene_of(balls=balls)
     v = vid.open_video(synth.write(tmp_path / "c.mov", scene))
     t, g = vid.frame_times(v, 60).t, tr.Geometry(scene.ppi * scale)
-    shots, rejected = tr.sort_tracks(tr.link_tracks(tr.detect_video(v.path, *verify.HSV, 5), t, g), t, g)
+    shots, rejected = tr.sort_tracks(tr.link_tracks(tr.detect_video(v, *verify.HSV, 5), t, g), t, g)
     assert len(shots) == 2 and not any(r.kind == tr.NOT_A_BALL for r in rejected)
 
 
@@ -92,7 +92,7 @@ def test_a_wrong_frame_rate_does_not_reject_every_shot(tmp_path, assumed):
     balls = [synth.Ball(0.1 + 0.5 * i, 40, 25 + 5 * i, k=synth.WIFFLE_K) for i in range(3)]
     v = vid.open_video(synth.write(tmp_path / "c.mov", synth.Scene(balls, filmed, 1.8)))
     t, g = np.arange(v.frames) / assumed, tr.Geometry(6.0)
-    shots, rejected = tr.sort_tracks(tr.link_tracks(tr.detect_video(v.path, *verify.HSV, 5), t, g), t, g, min_speed=1)
+    shots, rejected = tr.sort_tracks(tr.link_tracks(tr.detect_video(v, *verify.HSV, 5), t, g), t, g, min_speed=1)
     assert len(shots) == 3 and not any(r.kind == tr.NOT_A_BALL for r in rejected)
     assert all("frame rate" in s.unsure for s in shots)
 
