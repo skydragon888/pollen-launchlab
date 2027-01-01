@@ -38,6 +38,8 @@ VERSION = "3.0"
 ONLINE = online.is_online()
 if ONLINE:
     online.lower_limit()
+    online.limit_processor()
+    vid.timed = online.timed
 FOLDER = Path(__file__).resolve().parent
 # Page colors live in .streamlit/config.toml, for the light and the dark theme. Chart colors must be
 # readable on both, so neutral ones are see-through, and the others change with the theme. Green, yellow and red are in colors.py.
@@ -48,7 +50,7 @@ FPS_TIP = ("**Higher fps is more accurate.** The app sees the ball more often in
            "slow-motion mode records at a higher rate, usually 120 or 240 fps, so use it if you can. Choosing a higher number here does "
            "not help: it must match how the video was filmed.")
 FPS_CHOICES = [24, 25, 30, 60, 120, 240, "Custom"]
-VIDEO_TYPES = ["mov", "mp4", "m4v", "avi", "mkv"]
+VIDEO_TYPES = list(online.VIDEO_TYPES)
 LIMITS = dataclasses.asdict(tr.Limits())
 DEFAULTS = {**LIMITS, "h": (20, 40), "s": (90, 255), "v": (90, 255), "kernel": 9, "size": (0.6, 1.6), "inches": None,
             "window": 0.15, "fps_custom": 59.94, "timing": "auto", "method": "Side View", "cal_tool": "Set Distance",
@@ -326,6 +328,9 @@ if not ONLINE and online.from_another_computer():
     st.info("**This app is private.** It can only be used on the computer it runs on.")
     st.stop()
 ss = st.session_state
+if ONLINE:
+    online.watch_uploads(get_script_run_ctx().uploaded_file_mgr)
+    online.visitors()
 save_spots = {}  # where each save button shows its progress
 
 
@@ -607,9 +612,11 @@ def finish():
     give_file()
     if run["look"] or run["search"] is not None:  # slow work that nobody has to wait for
         if run["look"]:  # shown first. The search follows in the next run
-            memo("size_frames", (ss.file_id, capture_fps), size_samples)
+            with vid.timed("Measuring the ball in sample frames"):
+                memo("size_frames", (ss.file_id, capture_fps), size_samples)
         else:
-            suggested_frames(run["search"])
+            with vid.timed("Finding ball suggestions"):
+                suggested_frames(run["search"])
         st.rerun()
     if (work := ss.get("pictures")) and work.is_alive():  # everything is on the page already, and any click goes first
         place = st.empty()
@@ -697,7 +704,8 @@ def memo(name, key, make):
 # For each page on its own, so that nobody's pictures stay or are shared. A frame has about 3 MB.
 @st.cache_data(max_entries=12 if ONLINE else 60, show_spinner=False, scope="session")
 def cached_frame(path, index, _video):
-    got = vid.read_frames(_video, index)
+    with vid.timed("Reading a frame"):
+        got = vid.read_frames(_video, index)
     return got[0] if got else None
 
 
@@ -829,9 +837,13 @@ def video_facts(video):
 def open_source(path, name, owned=()):
     """Open a video in this mode. If that fails, the current video stays as it is."""
     owned = list(owned)
+    bar = st.empty()
+    tell = (lambda share, words: bar.progress(share, f"Getting your video ready: {words}…")) if ONLINE else None
     try:
-        with st.spinner("Reading the video…"):
-            video, mark = vid.open_video(path, online.my_folder()), vid.fingerprint(path)
+        with nullcontext() if ONLINE else st.spinner("Reading the video…"):
+            video = vid.open_video(path, online.my_folder(), tell)
+            with vid.timed("Checking: Fingerprint"):
+                mark = vid.fingerprint(path)
     except (vid.VideoError, OSError, cv2.error) as e:
         discard(owned)
         ss.open_error = f"**{name} could not be opened.** {e} Try exporting it again as .MOV or .MP4."
@@ -854,7 +866,10 @@ def open_upload(upload):
     tidy()
     try:
         with tempfile.NamedTemporaryFile(dir=online.my_folder(), suffix=os.path.splitext(upload.name)[1], delete=False) as f:
-            shutil.copyfileobj(upload, f, 1 << 20)
+            with vid.timed("Saving the file"):
+                ctx = get_script_run_ctx()
+                if not (ONLINE and online.take_upload(ctx.uploaded_file_mgr, ctx.session_id, upload, f.name)):
+                    shutil.copyfileobj(upload, f, 1 << 20)
     except OSError as e:
         ss.open_error = f"**The video could not be saved for reading.** {e.strerror or e}. Check that your disk has free space."
         return
@@ -1859,10 +1874,13 @@ with card(1):
         if example:
             st.write("This step is where you open a video.")
         else:
-            upload = st.file_uploader(("Replace Video" if ss.video.path else "Open the Project's Video") if "video" in ss else "Video", type=VIDEO_TYPES,
+            box = st.container(key="video_upload")
+            upload = box.file_uploader(("Replace Video" if ss.video.path else "Open the Project's Video") if "video" in ss else "Video", type=VIDEO_TYPES,
                                       key=f"upload_{ss.now}_{turn}",
                                       help=f"A clip filmed from the side, up to {online.upload_limit()}. Use the original from the phone, not a shared or "
                                            "edited copy. Each mode has its own video." + ("" if ONLINE else " Your video stays on this computer."))
+            if ONLINE:
+                review.uploading(f"uploading_{turn}", online.VIDEO_MB * 1_000_000, online.TOO_LARGE)
         if upload is not None:
             ss.open_error = None
             open_upload(upload)
@@ -1876,7 +1894,7 @@ with card(1):
         if ONLINE and not example:
             st.info("Your video is sent to Streamlit's servers to be analyzed. This app doesn't keep it after your session ends. Avoid uploading videos "
                     f"that show people's faces. For private or long videos, [download the app]({help_link()}) and run it on your own computer.")
-            st.caption(f"Use a short clip of up to {online.upload_limit()}, about 20 seconds at 240 fps. " + ("Or press **Try an Example**." if "video" not in ss else ""))
+            st.caption(f"Use a clip of up to {online.upload_limit()}, which is about {online.VIDEO_SECONDS} seconds at 240 fps. " + ("Or press **Try an Example**." if "video" not in ss else ""))
         if runs_locally() and not example:
             with st.expander("Open From This Computer"):
                 st.caption("Best for large files. The video is read from where it is, without uploading or copying it. The "
@@ -2279,6 +2297,11 @@ def color_chosen():
     return any(tuple(ss[k]) != DEFAULTS[k] for k in ("h", "s", "v"))
 
 
+def reached(n):
+    """Whether slow work for step n may start. A small server does nothing ahead of time, so that the current step is fast."""
+    return not ONLINE or ss.show_all or ss.step >= n
+
+
 def frame_used():
     """Whether the user has chosen a frame in step 3, or picked a color in one. From then on, it never moves by itself."""
     return ss.get("frame_used") or ss.get("color_frame", 1) != 1
@@ -2293,7 +2316,7 @@ def suggested_frames(place):
     known = ss.get("suggested")
     if known and not known["spots"] and known["fps"] != capture_fps:
         known = None  # with a wrong frame rate, no ball seems to fall as it should
-    if known or not video.path:
+    if known or not video.path or not reached(3):
         return known and known["spots"]
     if run["whole_page"]:
         run["search"] = place
@@ -2467,7 +2490,7 @@ with page:
 heads.update(setup_heads)
 notes.update(setup_notes)
 geom = ss.geom
-if video.path:
+if video.path and reached(4):
     vid.get_ready(video)  # in the background, so that tracking can start at once
 drop_note(capture_fps, geom)
 if geom is None:
@@ -2568,7 +2591,8 @@ def track_video():
         bar.progress(min(0.88, part * 0.88), "Finding balls in every frame… " + (about(left) if passed > 2 else ""))
 
     try:
-        found = tr.detect_video(video, *detect_key[1:], moved, stills)
+        with vid.timed("Tracking: Finding balls", frames=video.frames):
+            found = tr.detect_video(video, *detect_key[1:], moved, stills)
         ss.update(detections=found, detect_key=detect_key, stills=stills, tracking=False)
         ss.kept = dict([*[(k, v) for k, v in ss.get("kept", {}).items() if k[0] == detect_key[0]], (detect_key, (found, stills))][-KEPT:])
         bar.progress(0.9, "Connecting the balls into flights… Almost done")

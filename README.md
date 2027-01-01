@@ -70,8 +70,11 @@ The same app can run on Streamlit Community Cloud, with nothing to install. A fe
 - **It is deleted when you are done.** Your video and results are removed about 2 minutes after you close the page, and your video also when you
   open another one or when tracking fails. Press *Save Project* first if you want to keep your results.
 - **Nobody else can see your work.** Every open page is separate.
-- **Use short clips.** The limit is 200 MB, about 20 seconds at 240 fps. *Open From This Computer* is not available.
-- **It can be slower,** because visitors share a small computer.
+- **Use clips of up to 400 MB,** which is about 50 seconds at 240 fps. If yours is larger, trim it to just the launches, or use the app on your own
+  computer, where the limit is 2 GB. *Open From This Computer* is not available online.
+- **You upload a video once.** It stays there while you change steps or settings. If you reload the page, you start over.
+- **It is slower,** because visitors share a small computer. The page shows *Uploading* while your video is being sent, and then *Getting your video
+  ready*. Ball suggestions are searched when you reach step 3.
 
 For private or long videos, run the app on your own computer.
 
@@ -84,6 +87,9 @@ For private or long videos, run the app on your own computer.
 | Python version (in *Advanced settings*) | 3.12 or newer |
 
 There is nothing else to set up. `requirements.txt` has everything, FFmpeg included.
+
+**If your online copy is slow,** open *Manage app* at the bottom right of its page. The log has lines that start with `LAUNCHLAB`. They say how long each
+part took and how much memory was in use. They never have video names or personal information.
 
 ## Film it well
 
@@ -452,8 +458,9 @@ camera all add error. The drag model looks nearly perfect here partly because th
 | `canvas.py`, `canvas.js` | Drawing on the video frame in the browser |
 | `graph.js`, `chart.js` | Moving and zooming every graph, and drawing the charts |
 | `review.py`, `picker.js`, `shottable.js`, `tracks.js`, `marks.js`, `outbox.js` | The shot list and shot table with tags, the Rejected tab, and the suggested frames |
+| `uploading.js` | Online, how much of a video was sent, and the message for one that is too large |
 | `video.py` | Fast decoding, FFmpeg conversion, frame timing |
-| `online.py` | What is different online, and deleting the files of closed pages |
+| `online.py` | What is different online, the timing log, and deleting the files of closed pages |
 | `suggest.py` | Finding frames with a ball in midair |
 | `tracker.py` | Detection, tracking, fits, drop test |
 | `project.py` | Saving and opening project files |

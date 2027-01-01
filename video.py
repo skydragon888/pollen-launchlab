@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 
 import cv2
@@ -25,6 +26,21 @@ FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 
 class VideoError(ValueError):
     pass
+
+
+def timed(part, **facts):
+    """Online, online.py puts its timing log here. At home, this does nothing."""
+    return nullcontext()
+
+
+# Only online, see online.limit_processor(). A small server has many cores that the app may not use, and one thread for each makes it slower.
+THREADS = None       # most threads for reading a video. None: as many as the computer has cores
+MOST_READERS = 0     # how many videos stay open for reading. Opening one takes a small server seconds, mostly to get ready for phone colors
+_readers, _opening = {}, threading.Lock()  # path: [reader, its lock, whether its file is gone]
+
+
+def _threads() -> list:
+    return [] if THREADS is None else ["-threads", str(THREADS), "-filter_threads", str(THREADS)]
 
 
 def fingerprint(path):
@@ -74,32 +90,95 @@ def to_working(frame: np.ndarray) -> np.ndarray:
 
 
 def _capture(path: str) -> cv2.VideoCapture:
-    cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG)
+    cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG, [] if THREADS is None else [cv2.CAP_PROP_N_THREADS, THREADS])
     cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)  # honour the phone's rotation flag
     return cap
 
 
-def _can_decode(path: str) -> bool:
+@contextmanager
+def _reading(path: str):
+    """A reader that is at the start of a video. Online, it stays open for the next time."""
+    kept = _kept_reader(path) if MOST_READERS else None
+    if kept:
+        try:
+            kept[0].set(cv2.CAP_PROP_POS_FRAMES, 0)
+            yield kept[0]
+        finally:
+            if kept[2]:
+                kept[0].release()
+            kept[1].release()
+        return
     cap = _capture(path)
     try:
-        return all(cap.read()[0] for _ in range(2))
+        yield cap
     finally:
         cap.release()
 
 
-def convert(path: str, folder: str | None = None) -> str:
-    """Re-encode to H.264, keeping every frame and its timestamp."""
+def _kept_reader(path):
+    """The open reader of a video, locked, or None if it is in use or cannot go back to the start."""
+    with _opening:
+        if path not in _readers:
+            cap = _capture(path)
+            start = cap.get(cv2.CAP_PROP_POS_MSEC) if cap.grab() else None
+            again = cap.set(cv2.CAP_PROP_POS_FRAMES, 0) and cap.grab()
+            if start is None or not again or cap.get(cv2.CAP_PROP_POS_MSEC) != start:
+                cap.release()
+                return None
+            while len(_readers) >= MOST_READERS:
+                _close_reader(next(iter(_readers)))
+            _readers[path] = [cap, threading.Lock(), False]
+        kept = _readers[path]
+        return kept if kept[1].acquire(blocking=False) else None
+
+
+def _close_reader(path):
+    kept = _readers.pop(path)
+    kept[2] = True  # if it is in use, it is closed right after that
+    if kept[1].acquire(blocking=False):
+        kept[0].release()
+        kept[1].release()
+
+
+def _can_decode(path: str) -> bool:
+    with _reading(path) as cap:
+        return all(cap.read()[0] for _ in range(2))
+
+
+def convert(path: str, folder: str | None = None, tell=None) -> str:
+    """Re-encode to H.264, keeping every frame and its timestamp. `tell(share)` hears how much is done, from 0 to 1."""
     fd, out = tempfile.mkstemp(prefix="wiffle_", suffix=".mp4", dir=folder)
     os.close(fd)
-    result = subprocess.run(
-        [FFMPEG, "-y", "-v", "error", "-i", path, "-map", "0:v:0", "-an", "-fps_mode", "passthrough",
-         "-c:v", "libx264", "-crf", "14", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", out], capture_output=True, encoding="utf-8", errors="replace")
+    command = [FFMPEG, "-y", "-v", "error", *_threads(), "-i", path, "-map", "0:v:0", "-an", "-fps_mode", "passthrough",
+               "-c:v", "libx264", "-crf", "14", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+               "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", *_threads()[:2], out]
+    result = _run_and_tell(command, _seconds(path), tell) if tell else subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace")
     if result.returncode or not _can_decode(out):
         os.remove(out)
         last = (result.stderr.strip().splitlines() or ["no readable video stream"])[-1]
         raise VideoError(f"This file could not be decoded, even by FFmpeg ({last}).")
     return out
+
+
+def _seconds(path) -> float:
+    about = subprocess.run([FFMPEG, "-hide_banner", "-i", path], capture_output=True, encoding="utf-8", errors="replace").stderr
+    found = re.search(r"Duration: (\d+):(\d+):([\d.]+)", about)
+    return int(found[1]) * 3600 + int(found[2]) * 60 + float(found[3]) if found else 0.0
+
+
+def _run_and_tell(command, seconds, tell):
+    """Run FFmpeg and pass on how far it is."""
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as said:
+        with subprocess.Popen([command[0], "-progress", "pipe:1", *command[1:]], stdout=subprocess.PIPE, stderr=said, encoding="utf-8", errors="replace") as proc:
+            try:
+                for line in proc.stdout:
+                    if seconds and (found := re.match(r"out_time_us=(\d+)", line)):
+                        tell(min(1.0, int(found[1]) / 1e6 / seconds))
+            except BaseException:  # the page was closed or clicked
+                proc.kill()
+                raise
+        said.seek(0)
+        return subprocess.CompletedProcess(command, proc.returncode, "", said.read())
 
 
 def packet_times(path: str) -> np.ndarray:
@@ -124,29 +203,39 @@ def _decoded_times(path: str) -> np.ndarray:
     return np.array(t) - t[0] if t else np.array([])
 
 
-def open_video(path: str, folder: str | None = None) -> Video:
-    """Read a video's basic facts. A converted copy, if one is needed, goes in `folder`."""
-    if _can_decode(path):
-        return _facts(path, path)
-    copy = convert(path, folder)
+def open_video(path: str, folder: str | None = None, tell=None) -> Video:
+    """Read a video's basic facts. A converted copy, if one is needed, goes in `folder`.
+
+    `tell(share, words)` hears what is going on, and how much is done, from 0 to 1.
+    """
+    tell = tell or (lambda share, words: None)
+    tell(0.0, "Reading the first frame")
+    with timed("Checking: Can it be read"):
+        readable = _can_decode(path)
+    if readable:
+        return _facts(path, path, tell)
+    forget(path)
+    with timed("Converting"):
+        copy = convert(path, folder, lambda share: tell(0.9 * share, "Converting it to a format that can be read")) if MOST_READERS else convert(path, folder)
     try:
-        return _facts(copy, path)
+        return _facts(copy, path, tell)
     except BaseException:
+        forget(copy)
         os.remove(copy)
         raise
 
 
-def _facts(path: str, source: str) -> Video:
-    cap = _capture(path)
-    try:
+def _facts(path: str, source: str, tell) -> Video:
+    with timed("Checking: First frame"), _reading(path) as cap:
         frame = cap.read()[1]
         count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    finally:
-        cap.release()
-    pts = packet_times(path)
+    tell(0.9, "Checking the time of every frame")
+    with timed("Checking: Time of every frame"):
+        pts = packet_times(path)
     # Edit lists can hide packets. If the two counts disagree, decode to be sure.
     if len(pts) < 2 or abs(len(pts) - count) > 0 or np.any(np.diff(pts) <= 0):
-        pts = _decoded_times(path)
+        with timed("Checking: Time of every frame, by reading all of them"):
+            pts = _decoded_times(path)
     if len(pts) < 2:
         raise VideoError("This file has fewer than two video frames.")
     if np.any(np.diff(pts) <= 0):  # broken timestamps: fall back to a constant rate
@@ -193,6 +282,10 @@ def forget(place) -> None:
     for path in list(_plans):
         if path == place or os.path.dirname(path) == place:
             _plans.pop(path, None)
+    with _opening:
+        for path in list(_readers):
+            if path == place or os.path.dirname(path) == place:
+                _close_reader(path)
 
 
 def get_ready(video) -> None:
@@ -212,7 +305,8 @@ class Frames:
         with _planning:  # get_ready may be working on it
             if video.path not in _plans:
                 try:
-                    _plans[video.path] = _fast_plan(video)
+                    with timed("Preparing fast reading"):
+                        _plans[video.path] = _fast_plan(video)
                 except (OSError, ValueError, cv2.error, subprocess.SubprocessError):
                     _plans[video.path] = None  # OpenCV reads everything, only more slowly
             self._how = _plans[video.path]
@@ -272,7 +366,7 @@ def _pipe(path, size, options, scale, most=None):
     """Frames from FFmpeg."""
     w, h = size
     proc = subprocess.Popen(
-        [FFMPEG, "-v", "error", *options, "-noautorotate", "-i", path, "-map", "0:v:0", "-an", "-fps_mode", "passthrough", "-vf", scale,
+        [FFMPEG, "-v", "error", *_threads(), *options, "-noautorotate", "-i", path, "-map", "0:v:0", "-an", "-fps_mode", "passthrough", "-vf", scale,
          *(["-frames:v", str(most)] if most else []), "-pix_fmt", "bgr24", "-f", "rawvideo", "-"],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
     try:
@@ -301,8 +395,7 @@ def _fast_plan(video: Video) -> dict | None:
     full = "pc" in tags or pixels.startswith("yuvj")
     kinds = next((x.split("/") for x in tags if x not in ("tv", "pc", "progressive", "") and "first" not in x), ["unknown"])
     matrix, primaries, curve = kinds if len(kinds) == 3 else kinds[:1] * 3
-    cap = _capture(video.path)
-    try:
+    with _reading(video.path) as cap:
         turn = int(cap.get(cv2.CAP_PROP_ORIENTATION_META)) % 360
         ok, first = cap.read()
         if not ok:
@@ -327,16 +420,14 @@ def _fast_plan(video: Video) -> dict | None:
                 return None
         if not fast:
             return None
-    finally:
-        cap.release()
     plan["options"] = _decoder(video, plan, (codec, pixels, lying))
     return plan
 
 
 def _decoder(video, plan, kind) -> list:
     """FFmpeg's options for the faster of the processor and the computer's built-in video decoder."""
-    if video.frames < 600:
-        return []  # too short to matter
+    if video.frames < 600 or THREADS is not None:
+        return []  # too short to matter, or a server, which has no built-in decoder
     if kind not in _decoders:
         took = {}
         for name in ("", "auto"):
@@ -363,16 +454,20 @@ def _color_table(pixels, full, matrix, primaries, curve, used) -> np.ndarray | N
         for k in range(pages):
             part = v[k * across * down:(k + 1) * across * down]
             chart[k, c, :len(part)] = part
-    chart = (chart.reshape(pages, 3, down, across) * 257).round().astype(np.uint16).repeat(PATCH, 2).repeat(PATCH, 3)
+    chart = (chart.reshape(pages, 3, down, across) * 257).round().astype("<u2")
     known = "".join(f":{name}={value}" for name, value in (("color_primaries", primaries), ("color_trc", curve), ("colorspace", matrix))
                     if value not in ("unknown", "reserved"))
     fd, path = tempfile.mkstemp(prefix="wiffle_", suffix=".mkv")
     os.close(fd)
     try:
-        subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gbrp16le", "-s", f"{across * PATCH}x{down * PATCH}", "-r", "30", "-i", "-",
+        command = [FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gbrp16le", "-s", f"{across * PATCH}x{down * PATCH}", "-r", "30", "-i", "-",
                         "-vf", f"scale=out_color_matrix={used}:out_range={'pc' if full else 'tv'}:flags=accurate_rnd+full_chroma_int,format={pixels},"
-                               f"setparams=range={'pc' if full else 'tv'}{known}", "-c:v", "ffv1", path],
-                       input=chart.astype("<u2").tobytes(), check=True, capture_output=True)
+                               f"setparams=range={'pc' if full else 'tv'}{known}", "-c:v", "ffv1", path]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+            for page in chart:  # one at a time, as all of them have 120 MB
+                proc.stdin.write(page.repeat(PATCH, 1).repeat(PATCH, 2).tobytes())
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, command)
         cap, seen = _capture(path), []
         try:
             for _ in range(pages):
@@ -472,8 +567,7 @@ def stream_frames(video: Video, first: int, count: int = 1):
     """
     first = int(np.clip(first, 0, video.frames - 1))
     for back in (0, 30, None):
-        cap = _capture(video.path)
-        try:
+        with _reading(video.path) as cap:
             if not cap.grab():
                 return
             start = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
@@ -497,8 +591,6 @@ def stream_frames(video: Video, first: int, count: int = 1):
                 if count:
                     ok, frame = cap.read()
             return
-        finally:
-            cap.release()
 
 
 def bursts(video: Video, starts, count: int, step: int):
@@ -507,8 +599,7 @@ def bursts(video: Video, starts, count: int, step: int):
     One reader does all the jumps, which is much faster than opening the video for each. Where it lands is checked as in
     stream_frames.
     """
-    cap = _capture(video.path)
-    try:
+    with _reading(video.path) as cap:
         zero = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000 if cap.grab() else None
         for first in starts:
             out = []
@@ -531,8 +622,6 @@ def bursts(video: Video, starts, count: int, step: int):
                             ok = ok and cap.grab()
                 break
             yield out
-    finally:
-        cap.release()
 
 
 def write_clip(images, path: str, fps: float) -> None:

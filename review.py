@@ -205,6 +205,21 @@ export default function ({ data }) {
   };
   requestAnimationFrame(() => look(30));
 }""")
+_uploading = st.components.v2.component("launchlab_uploading", js=(FOLDER / "uploading.js").read_text(encoding="utf-8"), css="""
+.up-words {font-size: .875rem; margin-bottom: .35rem}
+.up-bar {height: .5rem; border-radius: .25rem; background: var(--chip); overflow: hidden}
+.up-fill {height: 100%; width: 0; border-radius: .25rem; background: var(--yellow-solid); transition: width .2s}
+.up-large {padding: .75rem 1rem; border-radius: .5rem; background: var(--yellow-back); color: var(--yellow-text)}
+[hidden] {display: none}
+""", html='<div class="up-box" hidden><div class="up-words"></div><div class="up-bar" role="progressbar" aria-label="Uploading" aria-valuemin="0" aria-valuemax="100">'
+          '<div class="up-fill"></div></div></div><div class="up-large" role="alert" hidden></div>')
+
+
+def uploading(key, most, too_large):
+    """How much of a video was sent, and a message if it has more than `most` bytes (see uploading.js)."""
+    _uploading(key=key, data={"most": most, "too_large": too_large})
+
+
 _marks = st.components.v2.component("launchlab_marks", html='<div class="strip" role="group" aria-label="Suggested frames"></div>', css=MARKS_CSS,
                                     js=_script("marks.js"))
 

@@ -1,5 +1,7 @@
 """The copy on Streamlit Community Cloud, and keeping visitors' files apart."""
+import asyncio
 import copy
+import io
 import os
 import subprocess
 import sys
@@ -7,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import streamlit as st
+from starlette.datastructures import UploadFile
 from streamlit.testing.v1 import AppTest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
@@ -19,6 +22,20 @@ import video as vid
 FOLDER = Path(__file__).parents[1]
 NOTICE = ("Your video is sent to Streamlit's servers to be analyzed. This app doesn't keep it after your session ends. Avoid uploading videos that show "
           "people's faces. For private or long videos, [download the app](")
+
+
+@pytest.fixture(autouse=True)
+def as_at_home(monkeypatch):
+    """The online version changes these for the whole app. They are put back after each test."""
+    for name in ("timed", "THREADS", "MOST_READERS", "MOST_TABLES"):
+        monkeypatch.setattr(vid, name, getattr(vid, name))
+    monkeypatch.setattr(UploadFile, "read", UploadFile.read)
+    threads = online.cv2.getNumThreads()
+    online.visitors.clear()  # the app has one, but some tests make a second, which removes the folders of the first
+    yield
+    online.cv2.setNumThreads(threads)
+    for path in list(vid._readers):
+        vid._close_reader(path)
 
 
 def page(monkeypatch, at_home=False):
@@ -64,12 +81,105 @@ def test_settings_for_the_server():
     assert '"--server.address", "localhost"' in start and "maxUploadSize" not in start
 
 
-@pytest.mark.parametrize("at_home,limit", [(True, "2 GB"), (False, "200 MB")])
+@pytest.mark.parametrize("at_home,limit", [(True, "2 GB"), (False, "400 MB")])
 def test_the_limit_is_only_lower_online(monkeypatch, at_home, limit):
     monkeypatch.setitem(online.config._config_options, "server.maxUploadSize", copy.deepcopy(online.config._config_options["server.maxUploadSize"]))
     online.config.set_option("server.maxUploadSize", 2048)
     page(monkeypatch, at_home)
     assert online.upload_limit() == limit
+
+
+def test_everything_names_the_same_limit(monkeypatch):
+    assert online.VIDEO_MB == 400
+    assert [x for x in page(monkeypatch).caption if "up to 400 MB, which is about 50 seconds at 240 fps" in x.value]
+    assert "up to 400 MB,** which is about 50 seconds at 240 fps" in (FOLDER / "README.md").read_text(encoding="utf-8")
+    assert online.TOO_LARGE == ("This video is too large for the online version. Trim it to just the launches, or download the app to use videos up to 2 GB.")
+
+
+@pytest.fixture
+def small_server():
+    vid.THREADS, vid.MOST_READERS = 2, 3
+
+
+@pytest.mark.parametrize("codec", ["hevc", "h264", "mjpeg"])
+def test_the_open_reader_gives_the_same_frames(tmp_path, codec):
+    path = str(small(tmp_path / "a.mov", codec=codec))
+    video = vid.open_video(path)
+    places = [0, 40, 7, 59, 1, 30]
+    right = [vid.read_frames(video, i, 2) for i in places] + list(vid.bursts(video, [30, 5], 3, 2))
+    vid.THREADS, vid.MOST_READERS = 2, 3
+    again = vid.open_video(path)
+    assert (again.pts == video.pts).all() and path in vid._readers
+    got = [vid.read_frames(again, i, 2) for i in places] + list(vid.bursts(again, [30, 5], 3, 2))
+    assert all(len(a) == len(b) and all((x == y).all() for x, y in zip(a, b)) for a, b in zip(right, got))
+    vid.forget(str(tmp_path))
+    assert not vid._readers
+
+
+def test_a_reader_in_use_is_not_shared_and_closes_afterward(tmp_path, small_server):
+    path = str(small(tmp_path / "a.mov"))
+    video = vid.open_video(path)
+    first = vid.stream_frames(video, 0, 3)
+    next(first)
+    assert (vid.read_frames(video, 20)[0] == vid.read_frames(video, 20)[0]).all()  # with readers of their own
+    kept = vid._readers[path][0]
+    vid.forget(path)
+    assert kept.isOpened()  # somebody is still reading
+    assert len(list(first)) == 2
+    assert not kept.isOpened()
+
+
+def test_only_the_last_videos_stay_open(tmp_path, small_server):
+    for i in range(5):
+        vid.open_video(str(small(tmp_path / f"{i}.mov")))
+    assert len(vid._readers) == vid.MOST_READERS
+
+
+def test_at_home_nothing_stays_open(tmp_path):
+    vid.open_video(str(small(tmp_path / "a.mov")))
+    assert vid.THREADS is None and not vid._readers
+
+
+def test_converting_says_how_far_it_is(tmp_path):
+    shares = []
+    out = vid.convert(str(small(tmp_path / "a.mov")), str(tmp_path), shares.append)
+    assert shares and shares == sorted(shares) and shares[-1] <= 1 and vid.open_video(out).frames == 60
+
+
+def test_a_video_goes_to_the_disk_and_other_files_do_not(tmp_path):
+    online._keep_videos_out_of_memory()
+    video, other = (asyncio.run(UploadFile(io.BytesIO(b"contents"), filename=n).read()) for n in ("A.MOV", "a.launchlab"))
+    assert other == b"contents"
+    assert video.size == 8 and len(video) == 0 and Path(video.path).read_bytes() == b"contents"
+    manager = type("Manager", (), {"get_files": lambda self, session, ids: [type("File", (), {"data": video})()]})()
+    upload = type("Upload", (), {"file_id": "1"})()
+    assert online.take_upload(manager, "a", upload, str(tmp_path / "b.mov")) and (tmp_path / "b.mov").read_bytes() == b"contents"
+    second = asyncio.run(UploadFile(io.BytesIO(b"contents"), filename="a.mp4").read())
+    path = second.path
+    del second  # cancelled, or the page was closed
+    assert not Path(path).exists()
+
+
+@pytest.mark.parametrize("files,cores,threads", [({"/sys/fs/cgroup/cpu.max": [50000, 100000]}, 0.5, 1), ({"/sys/fs/cgroup/cpu.max": [800000, 100000]}, 8, 2),
+                                                 ({"/sys/fs/cgroup/cpu.max": [None, 100000]}, None, 2), ({}, None, 2),
+                                                 ({"/sys/fs/cgroup/cpu/cpu.cfs_quota_us": [150000], "/sys/fs/cgroup/cpu/cpu.cfs_period_us": [100000]}, 1.5, 2)])
+def test_uses_only_the_cores_it_gets(monkeypatch, files, cores, threads):
+    monkeypatch.setattr(online.cv2, "setNumThreads", lambda n: None)
+    monkeypatch.setattr(online, "_first_number", lambda *names: next((files[n] for n in names if n in files), None))
+    online.limit_processor()
+    assert online.cores_allowed() == cores and vid.THREADS == threads
+
+
+def test_suggestions_wait_for_their_step(monkeypatch):
+    at = page(monkeypatch)
+    next(b for b in at.button if b.label == "Try an Example").click().run()
+    calls = []
+    monkeypatch.setattr(vid, "get_ready", lambda video: calls.append(video))
+    for step, expected in ((2, False), (4, True)):
+        at.session_state["step"] = step
+        calls.clear()
+        at.run()
+        assert bool(calls) == expected
 
 
 def test_at_home_other_computers_are_turned_away(monkeypatch):
