@@ -1,5 +1,6 @@
+# The upload limit on your own computer, in MB. Online, online.py lowers it to 200. There is no address here, because one could make the
+# app unreachable online. At home, app.py only answers the computer it runs on.
 [server]
-address = "localhost"
 maxUploadSize = 2048
 enableStaticServing = true
 
@@ -43,7 +44,7 @@ textColor = "#F1EBDD"
 linkColor = "#F2C94C"
 borderColor = "#4A4233"
 yellowBackgroundColor = "#3D320F"
-yellowTextColor = "#FFE7A3"
+yellowTextColor = "#F2B400"
 greenBackgroundColor = "#0E2F24"
 greenTextColor = "#7ED5B0"
 redBackgroundColor = "#412023"

@@ -264,7 +264,7 @@ class Tracks {
       width, height, margin: { l: 0, r: 0, t: 0, b: 0 }, showlegend: false, hovermode: false, dragmode: false,
       paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(140,130,112,.45)",
       xaxis: axis(range.x), yaxis: axis(range.y),
-      images: d.url ? [{ source: d.url, xref: "x", yref: "y", x: 0, y: 0, sizex: d.w, sizey: d.h, sizing: "stretch", layer: "below" }] : [],
+      images: d.url ? [{ source: here(d.url), xref: "x", yref: "y", x: 0, y: 0, sizex: d.w, sizey: d.h, sizing: "stretch", layer: "below" }] : [],
       shapes: d.zone ? [{ type: "rect", x0: d.zone[0], y0: d.zone[1], x1: d.zone[2], y1: d.zone[3], line: { color: POLLEN, width: 1.5, dash: "dash" } }] : [],
     };
     this.Plotly.react(this.plot, traces, layout, FIXED);

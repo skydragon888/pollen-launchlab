@@ -36,6 +36,9 @@ class Outbox {
   close() { clearTimeout(this.again); }
 }
 
+// The full address of a file that the app serves. Online, the app is not at the top of its site.
+const here = (url) => url && new URL(url.replace(/^\//, ""), (window.__streamlit?.BACKEND_BASE_URL || new URL("./", window.location.href).href).replace(/\/?$/, "/")).href;
+
 function make(tag, className, text) {
   const e = document.createElement(tag);
   if (className) e.className = className;
@@ -46,7 +49,7 @@ function make(tag, className, text) {
 const pills = (tags) => tags.map(([text, color]) => make("span", `tag ${color}`, text));
 
 function loadPlotly(url) {  // once for the page. It comes from this computer, so it works without the internet
-  return (window.launchlabPlotly ||= fetch(url).then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status)))).then((code) =>
+  return (window.launchlabPlotly ||= fetch(here(url)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status)))).then((code) =>
     new Promise((done, failed) => {
       const script = document.createElement("script"), was = window.Plotly;
       script.src = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));

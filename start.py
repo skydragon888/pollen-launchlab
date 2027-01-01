@@ -97,7 +97,7 @@ def main():
     if port is None:
         raise Problem("No free port was found. Close other programs that show local web pages, then try again.")
     app = subprocess.Popen([str(PYTHON), "-m", "streamlit", "run", str(HERE / "app.py"), "--server.port", str(port),
-                            "--server.headless", "true"], cwd=HERE, stdin=subprocess.DEVNULL)
+                            "--server.headless", "true", "--server.address", "localhost"], cwd=HERE, stdin=subprocess.DEVNULL)
     try:
         for _ in range(240):
             if app.poll() is not None:

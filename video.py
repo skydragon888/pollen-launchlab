@@ -126,10 +126,17 @@ def _decoded_times(path: str) -> np.ndarray:
 
 def open_video(path: str, folder: str | None = None) -> Video:
     """Read a video's basic facts. A converted copy, if one is needed, goes in `folder`."""
-    converted = False
-    source = path
-    if not _can_decode(path):
-        path, converted = convert(path, folder), True
+    if _can_decode(path):
+        return _facts(path, path)
+    copy = convert(path, folder)
+    try:
+        return _facts(copy, path)
+    except BaseException:
+        os.remove(copy)
+        raise
+
+
+def _facts(path: str, source: str) -> Video:
     cap = _capture(path)
     try:
         frame = cap.read()[1]
@@ -147,7 +154,7 @@ def open_video(path: str, folder: str | None = None) -> Video:
     meta = subprocess.run([FFMPEG, "-hide_banner", "-i", source], capture_output=True, encoding="utf-8", errors="replace").stderr
     tagged = re.search(r"com\.android\.capture\.fps\s*:\s*([\d.]+)", meta)
     h, w = frame.shape[:2]
-    return Video(path, w, h, pts, _typical_fps(pts), converted,
+    return Video(path, w, h, pts, _typical_fps(pts), path != source,
                  bool(re.search(r"slo-?mo|slow.?motion", meta, re.I)),
                  float(tagged[1]) if tagged else None)
 
@@ -171,6 +178,7 @@ def iter_frames(path: str):
 STEP = 5             # the chart has every 5th level of each color
 CELLS = 255 // STEP + 1
 PATCH = 12           # pixels of the chart for each color
+MOST_TABLES = 3      # each takes 50 MB, and most phones need one or two
 CLOSE = 3.0          # the most that a fast frame may differ from OpenCV's (average, 0 to 255)
 _plans, _tables, _decoders, _planning = {}, {}, {}, threading.Lock()
 
@@ -178,6 +186,13 @@ _plans, _tables, _decoders, _planning = {}, {}, {}, threading.Lock()
 def read_slowly(video) -> None:
     """Leave this video to OpenCV from now on, because FFmpeg does not give the same frames."""
     _plans[video.path] = None
+
+
+def forget(place) -> None:
+    """Drop what is known about a deleted file, or about all files in a deleted folder."""
+    for path in list(_plans):
+        if path == place or os.path.dirname(path) == place:
+            _plans.pop(path, None)
 
 
 def get_ready(video) -> None:
@@ -385,6 +400,8 @@ def _color_table(pixels, full, matrix, primaries, curve, used) -> np.ndarray | N
         table[tuple(side)] = table[tuple(near)]
     table[::STEP, ::STEP, ::STEP] = cells
     same = np.stack(np.meshgrid(*[np.arange(0, 256, 15)] * 3, indexing="ij"), -1)
+    while len(_tables) >= MOST_TABLES:
+        _tables.pop(next(iter(_tables)))
     _tables[key] = None if np.abs(table[::15, ::15, ::15].astype(int) - same).max() <= 2 else table
     return _tables[key]
 

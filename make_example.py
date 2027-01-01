@@ -120,7 +120,7 @@ def write_project(path, scene, film):
             "suggested": {"fps": FPS, "spots": search.best()}}}}
     if state["own"]["Launch Analyzer"]["suggested"]["spots"]:
         state["own"]["Launch Analyzer"]["color_frame"] = search.best()[0][0] + 1
-    path.write_bytes(project.save(state, datetime.datetime.now().isoformat(timespec="minutes"), "2.10"))
+    path.write_bytes(project.save(state, datetime.datetime.now().isoformat(timespec="minutes"), "3.0"))
 
 
 def main():

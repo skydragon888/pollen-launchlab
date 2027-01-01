@@ -1,6 +1,6 @@
 // Draws on top of a video frame. Everything appears at once in the browser, and Python
 // hears about it only when the mouse is released. Coordinates are frame pixels, not screen pixels.
-const INK = "#2A251D", GRAB = 14, HANDLE = 9;
+const INK = "#2A251D", GRAB = 14, HANDLE = 9, STILL = 5;  // STILL: a click may move this much, in screen pixels
 
 export default function ({ data, parentElement, setStateValue }) {
   let view = parentElement.launchlabView;
@@ -12,6 +12,9 @@ export default function ({ data, parentElement, setStateValue }) {
     delete parentElement.launchlabView;
   };
 }
+
+// The full address of a file that the app serves. Online, the app is not at the top of its site.
+const here = (url) => url && new URL(url.replace(/^\//, ""), (window.__streamlit?.BACKEND_BASE_URL || new URL("./", window.location.href).href).replace(/\/?$/, "/")).href;
 
 class View {
   constructor(root) {
@@ -53,7 +56,7 @@ class View {
     this.retry(300);
     // Python's copy is taken only when it includes everything done here.
     if (!this.pending.length && !this.drag) this.marks = copy(d.marks);
-    if (this.url !== d.url) { this.url = d.url; this.img.src = d.url; }
+    if (this.url !== d.url) { this.url = d.url; this.img.src = here(d.url); }
     this.box.style.aspectRatio = `${d.w} / ${d.h}`;
     this.box.style.maxWidth = d.w >= d.h ? "" : `${Math.round((d.maxHeight * d.w) / d.h)}px`;
     this.flash = null;
@@ -97,10 +100,10 @@ class View {
       if (i < 0) {
         if (list.length < this.d.most) { list = [...list, p]; i = list.length - 1; }
         else if (this.d.closed) { i = nearest(list, p).i; fresh = false; list = list.map((q, k) => (k === i ? p : q)); }
-        else { list = [p]; i = 0; }
+        else return;  // all points are there. Click one to remove it, or drag it
       }
       this.marks = list;
-      this.drag = { before, i, fresh, off: hit ? minus(list[i], p) : [0, 0] };
+      this.drag = { before, i, fresh, held: !!hit, start: [e.clientX, e.clientY], off: hit ? minus(list[i], p) : [0, 0] };
     } else if (this.d.tool === "box") {
       const inside = hit && hit.sides[0] === null && hit.sides[1] === null;
       this.drag = !hit ? { before, from: p, fresh: true } : inside ? { before, from: p, whole: true }
@@ -117,6 +120,8 @@ class View {
     const p = this.at(e), g = this.drag, { w, h } = this.d;
     if (!g) return this.hover(p);
     if (this.d.tool === "points") {
+      if (g.held && Math.hypot(e.clientX - g.start[0], e.clientY - g.start[1]) <= STILL) return;  // still a click
+      g.held = false;
       this.marks = this.marks.map((q, k) => (k === g.i ? [clip(p[0] + g.off[0], w), clip(p[1] + g.off[1], h)] : q));
     } else if (this.d.tool === "box") {
       if (g.fresh) this.marks = tidy([...g.from, ...p]);
@@ -148,10 +153,19 @@ class View {
       if (small) { this.marks = g.before; return this.draw(); }
       value = this.marks = value.map(Math.round);
     }
+    if (this.d.tool === "points" && g.held) {  // a click on a point that was there
+      if (!this.d.removable) return;
+      this.marks = this.marks.filter((_, k) => k !== g.i);
+      return this.change({ i: g.i, remove: true });
+    }
     if (this.d.tool === "pick") value = this.at(e);
     if (JSON.stringify(value) === JSON.stringify(g.before)) return;
     // Points are sent as one change, not as the whole list, in case Python's list is newer than this one.
     if (this.d.tool === "points") value = { i: g.fresh ? null : g.i, p: value[g.i] };
+    this.change(value);
+  }
+
+  change(value) {
     this.pending.push({ seq: ++this.seq, value });
     this.wait = 1000;
     this.submit();
@@ -192,6 +206,7 @@ class View {
       c = x === null ? (y === null ? "move" : "ns-resize") : y === null ? "ew-resize"
         : (x === 0) === (y === 1) ? "nwse-resize" : "nesw-resize";
     } else if (hit) c = "grab";
+    else if (this.d.tool === "points" && !this.d.closed && (this.marks || []).length >= this.d.most) c = "default";
     this.canvas.style.cursor = c;
   }
 
@@ -227,8 +242,12 @@ class View {
     }
     for (const [x, y, radius] of d.circles || []) this.ring(s([x, y]), radius * f + 2, "#fff");
     if (d.hint) this.hint(s(d.hint), d.hint[2] * f + 8);
+    this.tags = [];
+    g.globalAlpha = 0.6;  // these cannot be moved now
     for (const line of d.fixed || []) this.points(line.points.map(s), false, [line.label]);
+    g.globalAlpha = 1;
     if (d.tool === "points") this.points((this.marks || []).map(s), d.closed, d.labels);
+    this.place([...(d.fixed || []).flatMap((line) => line.points), ...(d.tool === "points" ? this.marks || [] : [])].map(s));
     if (this.flash) this.ring(s(this.flash), 9, this.yellow);
   }
 
@@ -241,7 +260,24 @@ class View {
       // Corner tags go outside the rectangle.
       if (closed) this.tag(labels[i], x, y + (i < 2 ? -22 : 24), i === 0 || i === 3 ? "right" : "left");
     });
-    if (!closed && n === 2) this.tag(labels[0], (list[0][0] + list[1][0]) / 2, (list[0][1] + list[1][1]) / 2 - 24, "middle");
+    if (!closed && n === 2) this.tags.push([labels[0], (list[0][0] + list[1][0]) / 2, (list[0][1] + list[1][1]) / 2]);
+  }
+
+  place(points) {  // the names of the lines, each where it covers no point and no other name
+    const taken = points.map(([x, y]) => [x - 11, y - 11, x + 11, y + 11]), g = this.g, [W, H] = this.size;
+    const covers = ([a, b, c, d], [e, f, h, i]) => Math.max(0, Math.min(c, h) - Math.max(a, e)) * Math.max(0, Math.min(d, i) - Math.max(b, f));
+    g.font = FONT;
+    for (const [text, x, y] of this.tags) {
+      const w = g.measureText(text).width + 12, side = w / 2 + 14;
+      const spots = [[0, -24], [0, 24], [side, 0], [-side, 0], [side, -28], [-side, -28], [side, 28], [-side, 28], [0, -52], [0, 52]].map(([dx, dy]) => {
+        const cx = clip(x + dx - w / 2 - 2, Math.max(0, W - w - 4)) + 2, cy = Math.min(Math.max(y + dy, 13), H - 13);
+        const box = [cx - 3, cy - 14, cx + w + 3, cy + 14];
+        return { cx, cy, box, hidden: taken.reduce((sum, other) => sum + covers(box, other), 0) };
+      });
+      const best = spots.reduce((a, b) => (b.hidden < a.hidden - 1 ? b : a));
+      taken.push(best.box);
+      this.tag(text, best.cx, best.cy, "left");
+    }
   }
 
   stroke(list, close) {
@@ -275,7 +311,7 @@ class View {
 
   tag(text, x, y, side) {
     const g = this.g;
-    g.font = "600 13px system-ui, -apple-system, sans-serif";
+    g.font = FONT;
     const w = g.measureText(text).width + 12, [W, H] = this.size;
     x = Math.min(Math.max(side === "right" ? x - w : side === "middle" ? x - w / 2 : x, 2), W - w - 2);
     y = Math.min(Math.max(y, 13), H - 13);
@@ -286,6 +322,7 @@ class View {
   }
 }
 
+const FONT = "600 13px system-ui, -apple-system, sans-serif";
 const copy = (v) => (v ? JSON.parse(JSON.stringify(v)) : null);
 const clip = (v, most) => Math.min(Math.max(v, 0), most);
 const minus = (a, b) => [a[0] - b[0], a[1] - b[1]];

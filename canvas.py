@@ -24,12 +24,13 @@ _component = st.components.v2.component("launchlab_canvas", html=HTML, css=CSS,
 
 # Starts a download once for every new token. It shows nothing itself.
 _download = st.components.v2.component("launchlab_download", html="<i hidden></i>", js="""
+const here = (url) => url && new URL(url.replace(/^\\//, ""), (window.__streamlit?.BACKEND_BASE_URL || new URL("./", window.location.href).href).replace(/\\/?$/, "/")).href;
 const started = (window.launchlabStarted ??= new Set());
 export default function ({ data }) {
   if (!data || !data.token || started.has(data.token)) return;
   started.add(data.token);
   const link = document.createElement("a");
-  link.href = data.url;
+  link.href = here(data.url);
   link.download = data.name;
   document.body.appendChild(link);
   link.click();

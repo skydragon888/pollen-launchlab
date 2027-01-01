@@ -1,6 +1,6 @@
 # Pollen LaunchLab
 
-**Wiffle Ball Launch Analyzer**
+**Wiffle Ball Launch Analyzer** · Version 3.0
 
 Film your robot's launcher and measure how fast, at what angle, and how consistently it shoots.
 
@@ -9,11 +9,12 @@ Film your robot's launcher and measure how fast, at what angle, and how consiste
 3. **Get your results.**
 
 The app is made for bright yellow 2.8-inch wiffle balls. It finds every shot in a video and measures its **launch angle** and **exit speed**.
-Videos are processed on your computer and are not uploaded anywhere.
+When you run it on your own computer, your videos stay there and are not uploaded anywhere. There is also an
+[online copy](#use-it-online), which works differently.
 
 **New here?** Start the app and press **Try an Example**. It opens a finished sample, so you can see the results and click through each step.
 
-## Start the app
+## Start the app on your computer
 
 Keep all the files together in one folder. It can be anywhere on your computer.
 
@@ -54,11 +55,35 @@ If something goes wrong, the window stays open and says why. Starting the app tw
 ```
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/streamlit run app.py
+.venv/bin/streamlit run app.py --server.address localhost
 ```
 
-The first two lines are only needed once. On Windows, use `.venv\Scripts\` instead of `.venv/bin/`.
+The first two lines are only needed once. You can also start it from another
+folder, with the full location of `app.py`. The address tells the app that it runs on your own computer, and keeps it private. On Windows, use `.venv\Scripts\` instead of `.venv/bin/`.
 FFmpeg is included through the `imageio-ffmpeg` package, so there is nothing else to install.
+
+## Use it online
+
+The same app can run on Streamlit Community Cloud, with nothing to install. A few things are different there:
+
+- **Your video is sent to Streamlit's servers** to be analyzed. Avoid uploading videos that show people's faces.
+- **It is deleted when you are done.** Your video and results are removed about 2 minutes after you close the page, and your video also when you
+  open another one or when tracking fails. Press *Save Project* first if you want to keep your results.
+- **Nobody else can see your work.** Every open page is separate.
+- **Use short clips.** The limit is 200 MB, about 20 seconds at 240 fps. *Open From This Computer* is not available.
+- **It can be slower,** because visitors share a small computer.
+
+For private or long videos, run the app on your own computer.
+
+**To put your own copy online,** choose these in Streamlit Community Cloud:
+
+| Setting | Value |
+|---|---|
+| Branch | `main` |
+| Main file path | `app.py` |
+| Python version (in *Advanced settings*) | 3.12 or newer |
+
+There is nothing else to set up. `requirements.txt` has everything, FFmpeg included.
 
 ## Film it well
 
@@ -93,15 +118,17 @@ cannot press *Next* yet, the message beside it says what is missing. **Show All 
 | **Beige circle with a dot, To Do** | This step is not finished |
 | **Gray circle, Not Ready Yet** | Finish an earlier step first |
 
-1. **Video.** Upload a .mov, .mp4, .m4v, .avi or .mkv file (up to 2 GB). For larger files, *Open From This Computer* reads the
+1. **Video.** Upload a .mov, .mp4, .m4v, .avi or .mkv file (up to 2 GB on your own computer). For larger files, *Open From This Computer* reads the
    video where it is, without copying it. Then check the *true capture frame rate*: the rate the phone recorded at, not the rate the
    file plays at.
-2. **Calibration.** Click two points on the reference object and enter the real distance between them.
+2. **Calibration.** Click two points on the reference object and type the real distance between them. It starts empty for a new video, and
+   the app needs it before tracking.
    - Move the *Calibration Frame* slider, or use the buttons below it, to find a frame that shows the reference object.
    - *Set Vertical* (optional) corrects a tilted camera: click the top and bottom of something upright.
    - *Angled View* is for a camera that is off to one side. The reference object must then be an upright rectangle. Click its 4 corners in the
      order shown, and enter its width and height.
-   - Drag any point to adjust it. *Undo* and *Redo* step through your changes.
+   - In *Set Distance* and *Set Vertical*, click to add a point, drag to move it, and click it again to remove it.
+   - The distance and the vertical are separate. Each has its own *Undo*, *Redo* and *Clear*, and changing one never changes the other.
 3. **Ball Color.** Click the ball. Then the right-hand mask should show it as one solid white blob. If not, adjust the sliders.
    - The app looks for frames with a ball in midair and starts on the first one. A dashed circle marks the likely ball.
    - Up to 5 such frames are marked with dots under the slider. Click a dot, or use *Previous Suggestion* and *Next Suggestion*.
@@ -109,6 +136,7 @@ cannot press *Next* yet, the message beside it says what is missing. **Show All 
    - Once you move the slider yourself, the frame never moves by itself.
    - *Draw Region* limits the search to a box. You don't need it for speed.
 4. **Find Shots.** Draw a box around the launcher, then press *Track All Shots*.
+   - The controls are on the left, and the picture is on the right. In a narrow window, the picture comes first.
    - Only shots that start inside this **launch zone** count. Without one, bounces and balls seen twice may be counted too.
    - Check the box if the reference object was in line with the ball's path.
    - Optionally enter how many balls you launched. The app warns you if it counts a different number.
@@ -425,6 +453,7 @@ camera all add error. The drag model looks nearly perfect here partly because th
 | `graph.js`, `chart.js` | Moving and zooming every graph, and drawing the charts |
 | `review.py`, `picker.js`, `shottable.js`, `tracks.js`, `marks.js`, `outbox.js` | The shot list and shot table with tags, the Rejected tab, and the suggested frames |
 | `video.py` | Fast decoding, FFmpeg conversion, frame timing |
+| `online.py` | What is different online, and deleting the files of closed pages |
 | `suggest.py` | Finding frames with a ball in midair |
 | `tracker.py` | Detection, tracking, fits, drop test |
 | `project.py` | Saving and opening project files |
@@ -432,5 +461,5 @@ camera all add error. The drag model looks nearly perfect here partly because th
 | `synth.py`, `verify.py` | Synthetic videos and the accuracy check |
 | `example/`, `make_example.py` | The example: a drawn video with its project, and the script that made them |
 | `tests/` | Unit tests |
-| `.streamlit/config.toml` | Upload limit, and the light and dark colors |
+| `.streamlit/config.toml` | The upload limit on your own computer, and the light and dark colors |
 | `.venv/`, `static/` | Created by the app. Safe to delete while it is stopped |

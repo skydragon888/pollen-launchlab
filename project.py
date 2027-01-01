@@ -97,11 +97,11 @@ def _unpack(v, arrays):
     return CLASSES[kind](**inner)
 
 
-def load(raw: bytes) -> dict:
+def load(raw: bytes, most=MOST_BYTES) -> dict:
     """{"state", "saved", "version"}. Raises ProjectError with a message for the user."""
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
-            if sum(i.file_size for i in z.infolist()) > MOST_BYTES:
+            if sum(i.file_size for i in z.infolist()) > most:
                 raise ProjectError("This project file is too large to open.")
             doc = json.loads(z.read("project.json"))
             if doc.get("app") != "Pollen LaunchLab":
@@ -148,7 +148,7 @@ KINDS = {"edits": dict, "undo": dict, "redo": dict, "suggested": dict, "split": 
 def _check_values(d):
     for k, v in d.items():
         if k in RANGES:
-            _require(_number(v, *RANGES[k]), k)
+            _require(_number(v, *RANGES[k]) or (v is None and k in ("inches", "rect_w", "rect_h")), k)  # empty until typed
         elif k in PAIRS:
             _require(isinstance(v, tuple) and len(v) == 2 and all(_number(x, *PAIRS[k]) for x in v) and v[0] <= v[1], k)
         elif k in CHOICES:
