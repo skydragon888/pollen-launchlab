@@ -74,7 +74,9 @@ The same app can run on Streamlit Community Cloud, with nothing to install. A fe
   computer, where the limit is 2 GB. *Open From This Computer* is not available online.
 - **You upload a video once.** It stays there while you change steps or settings. If you reload the page, you start over.
 - **It is slower,** because visitors share a small computer. The page shows *Uploading* while your video is being sent, and then *Getting your video
-  ready*. Ball suggestions are searched when you reach step 3.
+  ready*. Ball suggestions come from short samples, when you reach step 3.
+- **You can test the upload by itself.** Add `?uploadtest=1` to the end of the address. That page only receives a video, and shows its size, the time
+  and the memory in use. It doesn't open or keep the video.
 
 For private or long videos, run the app on your own computer.
 
@@ -89,7 +91,7 @@ For private or long videos, run the app on your own computer.
 There is nothing else to set up. `requirements.txt` has everything, FFmpeg included.
 
 **If your online copy is slow,** open *Manage app* at the bottom right of its page. The log has lines that start with `LAUNCHLAB`. They say how long each
-part took and how much memory was in use. They never have video names or personal information.
+part took and how much memory was in use, and for an upload also how much of the time the app was only waiting for data. They never have video names or personal information.
 
 ## Film it well
 
@@ -460,7 +462,9 @@ camera all add error. The drag model looks nearly perfect here partly because th
 | `review.py`, `picker.js`, `shottable.js`, `tracks.js`, `marks.js`, `outbox.js` | The shot list and shot table with tags, the Rejected tab, and the suggested frames |
 | `uploading.js` | Online, how much of a video was sent, and the message for one that is too large |
 | `video.py` | Fast decoding, FFmpeg conversion, frame timing |
-| `online.py` | What is different online, the timing log, and deleting the files of closed pages |
+| `online.py` | What is different online, and deleting the files of closed pages |
+| `receiving.py` | Online, receiving uploads, the 400 MB limit and the timing log |
+| `uploadtest.py` | The upload test page |
 | `suggest.py` | Finding frames with a ball in midair |
 | `tracker.py` | Detection, tracking, fits, drop test |
 | `project.py` | Saving and opening project files |

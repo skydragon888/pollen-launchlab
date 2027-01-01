@@ -1,4 +1,13 @@
 """Pollen LaunchLab: wiffle ball launch analyzer. Run with: streamlit run app.py"""
+import streamlit as st
+
+import receiving
+
+if receiving.is_online() and st.query_params.get("uploadtest") == "1":  # before anything else of the app is loaded
+    import uploadtest
+    uploadtest.show()
+    st.stop()
+
 import base64
 import copy
 import dataclasses
@@ -21,7 +30,6 @@ import cv2
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-import streamlit as st
 from streamlit.runtime.scriptrunner import get_script_run_ctx
 
 import colors
@@ -35,11 +43,11 @@ import video as vid
 from canvas import canvas, jpeg, start_download
 
 VERSION = "3.0"
-ONLINE = online.is_online()
+ONLINE = receiving.is_online()
 if ONLINE:
-    online.lower_limit()
+    receiving.lower_limit()
     online.limit_processor()
-    vid.timed = online.timed
+    vid.timed, vid.note = receiving.timed, receiving.log
 FOLDER = Path(__file__).resolve().parent
 # Page colors live in .streamlit/config.toml, for the light and the dark theme. Chart colors must be
 # readable on both, so neutral ones are see-through, and the others change with the theme. Green, yellow and red are in colors.py.
@@ -50,7 +58,7 @@ FPS_TIP = ("**Higher fps is more accurate.** The app sees the ball more often in
            "slow-motion mode records at a higher rate, usually 120 or 240 fps, so use it if you can. Choosing a higher number here does "
            "not help: it must match how the video was filmed.")
 FPS_CHOICES = [24, 25, 30, 60, 120, 240, "Custom"]
-VIDEO_TYPES = list(online.VIDEO_TYPES)
+VIDEO_TYPES = list(receiving.VIDEO_TYPES)
 LIMITS = dataclasses.asdict(tr.Limits())
 DEFAULTS = {**LIMITS, "h": (20, 40), "s": (90, 255), "v": (90, 255), "kernel": 9, "size": (0.6, 1.6), "inches": None,
             "window": 0.15, "fps_custom": 59.94, "timing": "auto", "method": "Side View", "cal_tool": "Set Distance",
@@ -329,8 +337,8 @@ if not ONLINE and online.from_another_computer():
     st.stop()
 ss = st.session_state
 if ONLINE:
-    online.watch_uploads(get_script_run_ctx().uploaded_file_mgr)
-    online.visitors()
+    receiving.folder = online.visitors().base
+    receiving.watch(get_script_run_ctx().uploaded_file_mgr)
 save_spots = {}  # where each save button shows its progress
 
 
@@ -834,10 +842,10 @@ def video_facts(video):
     return f"{video.width}×{video.height}, {video.fps:.4g} fps, {video.frames} frames"
 
 
-def open_source(path, name, owned=()):
+def open_source(path, name, owned=(), bar=None):
     """Open a video in this mode. If that fails, the current video stays as it is."""
     owned = list(owned)
-    bar = st.empty()
+    bar = bar or st.empty()
     tell = (lambda share, words: bar.progress(share, f"Getting your video ready: {words}…")) if ONLINE else None
     try:
         with nullcontext() if ONLINE else st.spinner("Reading the video…"):
@@ -861,7 +869,7 @@ def open_source(path, name, owned=()):
     use_video(video, name, mark, owned)
 
 
-def open_upload(upload):
+def open_upload(upload, bar=None):
     """Copy an upload to disk a piece at a time, then open it."""
     tidy()
     try:
@@ -877,7 +885,7 @@ def open_upload(upload):
         discard([f.name])
         ss.open_error = f"**{upload.name} could not be opened.** It is not a video of a supported kind. Try exporting it again as .MOV or .MP4."
         return
-    open_source(f.name, upload.name, [f.name])
+    open_source(f.name, upload.name, [f.name], bar)
 
 
 def runs_locally():
@@ -1879,11 +1887,15 @@ with card(1):
                                       key=f"upload_{ss.now}_{turn}",
                                       help=f"A clip filmed from the side, up to {online.upload_limit()}. Use the original from the phone, not a shared or "
                                            "edited copy. Each mode has its own video." + ("" if ONLINE else " Your video stays on this computer."))
-            if ONLINE:
-                review.uploading(f"uploading_{turn}", online.VIDEO_MB * 1_000_000, online.TOO_LARGE)
+            progress = box.empty() if ONLINE else None
+            if ONLINE and upload is not None:  # it takes the place of "Uploading"
+                progress.progress(0.0, "Getting your video ready…")
+            elif ONLINE:
+                with progress:
+                    review.uploading(f"uploading_{turn}", receiving.VIDEO_MB * 1_000_000, online.TOO_LARGE)
         if upload is not None:
             ss.open_error = None
-            open_upload(upload)
+            open_upload(upload, progress)
             ctx = get_script_run_ctx()
             if hasattr(ctx.uploaded_file_mgr, "remove_file"):
                 ctx.uploaded_file_mgr.remove_file(ctx.session_id, upload.file_id)
@@ -2325,7 +2337,7 @@ def suggested_frames(place):
         run["again"] = True  # a click interrupted the search
         return None
     if not ss.get("search") or ss.search[0] != capture_fps:
-        ss.search = (capture_fps, suggest.plan(video, capture_fps))
+        ss.search = (capture_fps, suggest.plan(video, capture_fps, save_work=ONLINE))
     search, words = ss.search[1], "Looking for frames with a ball in midair…"
     bar = place.progress(search.progress, words)
     for _ in suggest.run(video, search, capture_fps):

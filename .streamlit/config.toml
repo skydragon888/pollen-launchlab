@@ -1,4 +1,4 @@
-# The upload limit on your own computer, in MB. Online, online.py lowers it to 200. There is no address here, because one could make the
+# The upload limit on your own computer, in MB. Online, receiving.py lowers it to 400. There is no address here, because one could make the
 # app unreachable online. At home, app.py only answers the computer it runs on.
 [server]
 maxUploadSize = 2048

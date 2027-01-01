@@ -29,8 +29,12 @@ class VideoError(ValueError):
 
 
 def timed(part, **facts):
-    """Online, online.py puts its timing log here. At home, this does nothing."""
+    """Online, the app puts its timing log here (see receiving.py). At home, this does nothing."""
     return nullcontext()
+
+
+def note(words):
+    """The same for a line without a time."""
 
 
 # Only online, see online.limit_processor(). A small server has many cores that the app may not use, and one thread for each makes it slower.
@@ -268,6 +272,7 @@ STEP = 5             # the chart has every 5th level of each color
 CELLS = 255 // STEP + 1
 PATCH = 12           # pixels of the chart for each color
 MOST_TABLES = 3      # each takes 50 MB, and most phones need one or two
+KEY_AHEAD = 0.15     # seconds, see key_bursts
 CLOSE = 3.0          # the most that a fast frame may differ from OpenCV's (average, 0 to 255)
 _plans, _tables, _decoders, _planning = {}, {}, {}, threading.Lock()
 
@@ -309,6 +314,7 @@ class Frames:
                         _plans[video.path] = _fast_plan(video)
                 except (OSError, ValueError, cv2.error, subprocess.SubprocessError):
                     _plans[video.path] = None  # OpenCV reads everything, only more slowly
+                note("Fast reading: " + ("Works" if _plans[video.path] else "Does not work here, so OpenCV reads everything, which is slow"))
             self._how = _plans[video.path]
         if self._how:
             self.table = self._how["table"]
@@ -622,6 +628,37 @@ def bursts(video: Video, starts, count: int, step: int):
                             ok = ok and cap.grab()
                 break
             yield out
+
+
+def key_frames(video: Video) -> list[int]:
+    """The frames that can be read without reading others first, or an empty list if jumping to them is not safe or no gain."""
+    text = subprocess.run([FFMPEG, "-v", "error", "-i", video.path, "-map", "0:v:0", "-c", "copy", "-copyts",
+                           "-f", "framecrc", "-"], capture_output=True, encoding="utf-8", errors="replace").stdout
+    packets = []
+    for line in text.splitlines():
+        if line and line[0] != "#":
+            flags = re.search(r"F=0x([0-9a-fA-F]+)", line)  # only there if it is not just a key frame: 1 is a key frame, 4 is hidden
+            flags = int(flags[1], 16) if flags else 1
+            if not flags & 4:
+                packets.append((int(line.split(",")[2]), flags & 1))
+    keys = [i for i, (_, key) in enumerate(sorted(packets)) if key]
+    safe = len(packets) <= video.frames and len(keys) > 1 and np.diff(video.pts[keys]).min() > 2 * KEY_AHEAD
+    return keys if safe else []
+
+
+def key_bursts(video: Video, starts, count: int, step: int):
+    """Like bursts, but every start is one of key_frames(), and FFmpeg reads them. That takes a third of the work."""
+    fast = Frames(video)
+    if not fast.fast:
+        yield from bursts(video, starts, count, step)
+        return
+    how = {k: v for k, v in fast._how.items() if k not in ("table", "options")}
+    half = 0.5 / video.fps
+    # FFmpeg may aim up to 0.13 s too early, so this asks for a moment after the key frame, and then leaves out what comes before it.
+    how["scale"] = f"select=gte(t\\,{-KEY_AHEAD - half:.6f}),select=not(mod(n\\,{step})),{how['scale']}"
+    for first in starts:
+        at = ["-noaccurate_seek", "-ss", f"{video.pts[first] + KEY_AHEAD:.6f}"]
+        yield [fast.true(frame) for frame in _pipe(video.path, **how, options=at, most=count)]
 
 
 def write_clip(images, path: str, fps: float) -> None:

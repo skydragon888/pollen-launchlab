@@ -21,6 +21,7 @@ BURST, STEP_S = 5, 0.035      # frames in a burst, and the seconds between them
 APART_S = 0.25                # the closest that two bursts get, in seconds
 MOST, MOST_S = 5, 30.0        # suggestions, and seconds of searching
 ENOUGH, LONG = 3, 40          # after this many bursts, this many suggestions will do
+SHORT = 12                    # the same on a small server
 CLEAR, VERY_CLEAR = 0.4, 0.7  # scores from 0 to 1
 
 
@@ -33,6 +34,7 @@ class Search:
     done: int = 0
     spent: float = 0.0       # seconds
     found: list = field(default_factory=list)  # (score, frame index, x, y, radius)
+    from_keys: bool = False  # the bursts start at key frames
 
     @property
     def progress(self) -> float:
@@ -43,7 +45,7 @@ class Search:
     def finished(self) -> bool:
         clear = {self._part(f[1]) for f in self.found if f[0] >= VERY_CLEAR}
         return (self.done >= len(self.starts) or self.spent >= MOST_S or (len(clear) == MOST and self.done >= 3 * MOST)
-                or (self.done >= LONG and len(self.best()) >= ENOUGH))
+                or (self.done >= (SHORT if self.from_keys else LONG) and len(self.best()) >= ENOUGH))
 
     def _part(self, index):
         """Which fifth of the video a frame is in."""
@@ -60,11 +62,16 @@ class Search:
         return sorted(f[1:] for f in chosen)
 
 
-def plan(video, capture_fps) -> Search:
+def plan(video, capture_fps, save_work=False) -> Search:
+    """`save_work` only looks right after key frames, which a small server reads several times faster."""
     step = max(1, round(STEP_S * capture_fps))
     last = video.frames - 1 - (BURST - 1) * step
     if last < 0:
         return Search(video.frames, step, [])
+    keys = [k for k in vid.key_frames(video) if k <= last] if save_work else []
+    if len(keys) >= MOST:
+        order = [int(f"{i:b}"[::-1], 2) / 2 ** i.bit_length() for i in range(1, 2 * len(keys) + 1)]
+        return Search(video.frames, step, list(dict.fromkeys(keys[int(p * len(keys))] for p in order)), from_keys=True)
     count = max(1, int(last / max(APART_S * capture_fps, 1)))
     # 1/2, 1/4, 3/4, 1/8, ...: wherever the search stops, it has covered the whole video evenly.
     order = [int(f"{i:b}"[::-1], 2) / 2 ** i.bit_length() for i in range(1, count + 1)]
@@ -74,7 +81,8 @@ def plan(video, capture_fps) -> Search:
 def run(video, search: Search, capture_fps):
     """Search on from where it stopped. Yields after every burst."""
     began = time.monotonic()
-    for frames in vid.bursts(video, search.starts[search.done:], BURST, search.step) if not search.finished else ():
+    read = vid.key_bursts if search.from_keys else vid.bursts
+    for frames in read(video, search.starts[search.done:], BURST, search.step) if not search.finished else ():
         if len(frames) == BURST:
             first = search.starts[search.done]
             search.found += [(score, first + i * search.step, x, y, r)

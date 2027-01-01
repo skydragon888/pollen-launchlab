@@ -8,10 +8,10 @@ function watchRequests() {
   XMLHttpRequest.prototype.send = function (body) {
     const file = body instanceof FormData ? [...body.values()].find((v) => v instanceof File) : null;
     if (file && file.size > LARGE) {
-      const tell = (share) => news.dispatchEvent(new CustomEvent("share", { detail: share }));
+      const tell = (share, there = false) => news.dispatchEvent(new CustomEvent("share", { detail: { share, there } }));
       tell(0);
       this.upload.addEventListener("progress", (e) => e.lengthComputable && tell(e.loaded / e.total));
-      this.addEventListener("loadend", () => tell(this.status >= 200 && this.status < 300 ? 1 : null));
+      this.addEventListener("loadend", () => (this.status >= 200 && this.status < 300 ? tell(1, true) : tell(null)));
     }
     return send.call(this, body);
   };
@@ -24,11 +24,11 @@ export default function ({ data, parentElement }) {
   const news = watchRequests();
   large.textContent = data.too_large;
   const show = (e) => {
-    const share = e.detail;
+    const { share, there } = e.detail;
     box.hidden = share === null;
     if (share === null) return;
     const percent = Math.floor(share * 100);
-    words.textContent = share < 1 ? `Uploading: ${percent}%` : "Uploaded";
+    words.textContent = there ? "Getting your video ready…" : share < 1 ? `Uploading: ${percent}%` : "Uploading: 100% sent, waiting for the server to have all of it…";
     bar.setAttribute("aria-valuenow", percent);
     fill.style.width = `${percent}%`;
   };
